@@ -86,6 +86,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -102,7 +103,7 @@
                     ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard">
                     <ComboBox
                         x:Name="DeviceComboBox"
-                        Width="252"
+                        Width="212"
                         MinWidth="200"
                         MaxWidth="296"
                         Height="32"
@@ -128,7 +129,25 @@
                 </Border>
 
                 <Border
+                    x:Name="AboutKeyboardTooltipWrapper"
                     Grid.Column="2"
+                    Background="Transparent"
+                    VerticalAlignment="Center"
+                    ToolTipService.ToolTip="About this keyboard">
+                    <Button
+                        x:Name="AboutKeyboardButton"
+                        Width="32"
+                        Height="32"
+                        Padding="0"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="About keyboard"
+                        Click="AboutKeyboardButton_Click">
+                        <FontIcon Glyph="&#xE946;" FontSize="14" />
+                    </Button>
+                </Border>
+
+                <Border
+                    Grid.Column="3"
                     Width="1"
                     Height="20"
                     Margin="4,0"
@@ -138,7 +157,7 @@
                 <!-- Backup group -->
                 <Button
                     x:Name="SaveVilButton"
-                    Grid.Column="3"
+                    Grid.Column="4"
                     Content="Save .vil"
                     Height="32"
                     Padding="12,0"
@@ -147,7 +166,7 @@
 
                 <Border
                     x:Name="LoadVilTooltipWrapper"
-                    Grid.Column="4"
+                    Grid.Column="5"
                     Background="Transparent"
                     VerticalAlignment="Center">
                     <Button
@@ -161,7 +180,7 @@
 
                 <Button
                     x:Name="SideloadJsonButton"
-                    Grid.Column="5"
+                    Grid.Column="6"
                     Content="Sideload JSON"
                     Height="32"
                     Padding="12,0"
@@ -171,7 +190,7 @@
 
                 <!-- Safety & Lock group -->
                 <Border
-                    Grid.Column="7"
+                    Grid.Column="8"
                     Background="Transparent"
                     VerticalAlignment="Center"
                     ToolTipService.ToolTip="Safety toggle: when Read-Only is ON, no edits, unlocks, or .vil restores are sent to the keyboard.">
@@ -189,7 +208,7 @@
 
                 <Border
                     x:Name="LockActionTooltipWrapper"
-                    Grid.Column="8"
+                    Grid.Column="9"
                     Background="Transparent"
                     VerticalAlignment="Center">
                     <Button
@@ -202,7 +221,7 @@
                 </Border>
 
                 <Border
-                    Grid.Column="9"
+                    Grid.Column="10"
                     Width="1"
                     Height="20"
                     Margin="4,0"
@@ -212,7 +231,7 @@
                 <!-- Theme selector -->
                 <ComboBox
                     x:Name="ThemeComboBox"
-                    Grid.Column="10"
+                    Grid.Column="11"
                     Width="96"
                     Height="32"
                     VerticalAlignment="Center"
@@ -228,7 +247,7 @@
                 <!-- Backdrop selector -->
                 <ComboBox
                     x:Name="BackdropComboBox"
-                    Grid.Column="11"
+                    Grid.Column="12"
                     Width="128"
                     Height="32"
                     VerticalAlignment="Center"

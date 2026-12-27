@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
     private string? _lastLoadError;
     private byte _unlockMaxCounter = 1;
     private string? _activeDevicePath;
+    private DeviceInfoDto? _activeDeviceInfo;
     private ulong _lastDisplayId;
     private int _lastNormalWidthDip = DefaultWidthDip;
     private int _lastNormalHeightDip = DefaultHeightDip;
@@ -396,6 +397,11 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(LockActionTooltipWrapper, lockTip);
         ToolTipService.SetToolTip(MatrixUnlockTooltipWrapper, lockTip);
 
+        AboutKeyboardButton.IsEnabled = hasSession && !_isLoading;
+        ToolTipService.SetToolTip(
+            AboutKeyboardTooltipWrapper,
+            hasSession ? $"About {_currentSnapshot!.Name}..." : "Connect or select a keyboard first.");
+
         SaveVilButton.IsEnabled = hasSession;
         LoadVilButton.IsEnabled = hasSession && !readOnly;
         ToolTipService.SetToolTip(
@@ -558,11 +564,11 @@ public sealed partial class MainWindow : Window
 
         foreach (DeviceInfoDto dev in usbDevices)
         {
-            _deviceEntries.Add(new DeviceEntry(dev.DisplayName, dev.Path));
+            _deviceEntries.Add(new DeviceEntry(dev.DisplayName, dev.Path, dev));
             DeviceComboBox.Items.Add(dev.DisplayName);
         }
 
-        _deviceEntries.Add(new DeviceEntry("Virtual Test Keyboard (Mock)", MockOptionTag));
+        _deviceEntries.Add(new DeviceEntry("Virtual Test Keyboard (Mock)", MockOptionTag, null));
         DeviceComboBox.Items.Add("Virtual Test Keyboard (Mock)");
 
         int targetIndex = _deviceEntries.Count - 1;
@@ -671,6 +677,7 @@ public sealed partial class MainWindow : Window
         ulong? oldSessionId = _sessionId;
         _sessionId = null;
         _currentSnapshot = null;
+        _activeDeviceInfo = null;
         _selectedKeyInfo = null;
         MacroEditor.ClearSession();
         LightingEditor.ClearSession();
@@ -730,6 +737,7 @@ public sealed partial class MainWindow : Window
             _sessionId = activeOpened.SessionId;
             _isMockSession = isMock;
             _activeDevicePath = entry.Path;
+            _activeDeviceInfo = entry.DeviceInfo;
             _currentSnapshot = activeOpened.Snapshot;
             _totalPhysicalMatrixKeys = activeOpened.Snapshot.Keys.Count(
                 k => !k.IsDecal && k.Row.HasValue && k.Col.HasValue && !k.EncoderIndex.HasValue);
@@ -832,6 +840,7 @@ public sealed partial class MainWindow : Window
             _lastLoadError = ex.Message;
             AppLog.LogError("LoadDevice", ex, entry.Label);
             _currentSnapshot = null;
+            _activeDeviceInfo = null;
             _selectedKeyInfo = null;
             KeyboardCanvas.SetKeyboard(null, 0, []);
             MatrixCanvas.SetKeyboard(null, 0, []);
@@ -936,6 +945,7 @@ public sealed partial class MainWindow : Window
         RefreshButton.IsEnabled = !isLoading;
         DeviceComboBox.IsEnabled = !isLoading;
         SideloadJsonButton.IsEnabled = !isLoading;
+        AboutKeyboardButton.IsEnabled = !isLoading && _currentSnapshot is not null && _sessionId.HasValue;
     }
 
     private void ShowError(string message)
@@ -950,6 +960,6 @@ public sealed partial class MainWindow : Window
         ErrorBannerText.Text = string.Empty;
     }
 
-    private sealed record DeviceEntry(string Label, string Path);
+    private sealed record DeviceEntry(string Label, string Path, DeviceInfoDto? DeviceInfo);
     public sealed record PaletteKeyItem(string DisplayLabel, string QmkId, string Tooltip, ushort Code);
 }
