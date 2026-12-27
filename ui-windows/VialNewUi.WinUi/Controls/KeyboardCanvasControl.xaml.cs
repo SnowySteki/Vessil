@@ -25,10 +25,10 @@ public sealed class SelectedKeyInfo : EventArgs
 public sealed partial class KeyboardCanvasControl : UserControl
 {
     // All pixel sizes and gaps stay even numbers for crisp alignment and clean design tokens.
-    private const double UnitPx = 56.0;
+    private const double UnitPx = 64.0;
     private const double KeyGapPx = 4.0;
-    private const double CanvasPaddingPx = 20.0;
-    private const double KeyCornerRadiusPx = 6.0;
+    private const double CanvasPaddingPx = 8.0;
+    private const double KeyCornerRadiusPx = 8.0;
 
     private KeyboardSnapshotDto? _snapshot;
     private int _activeLayer;
@@ -245,7 +245,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
         }
 
         string label = string.IsNullOrEmpty(keycode.DisplayText) ? string.Empty : keycode.DisplayText;
-        double fontSize = label.Length >= 5 ? 10.0 : 12.0;
+        double fontSize = label.Length >= 5 ? 12.0 : 14.0;
 
         var border = new Border
         {
@@ -291,7 +291,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
         string directionText = encDir == 0 ? "CW ↻" : "CCW ↺";
         string slotLabel = $"Encoder {encIdx} ({(encDir == 0 ? "Clockwise" : "Counter-Clockwise")})";
 
-        double size = Math.Max(36, Math.Min(key.Width, key.Height) * UnitPx - KeyGapPx);
+        double size = Math.Max(40, Math.Min(key.Width, key.Height) * UnitPx - KeyGapPx);
         double left = key.X * UnitPx + offsetX + KeyGapPx / 2.0;
         double top = key.Y * UnitPx + offsetY + KeyGapPx / 2.0;
 
@@ -309,10 +309,11 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Foreground = GetBrush("TextFillColorSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center
         });
+        string keycodeDisplay = string.IsNullOrEmpty(keycode.DisplayText) ? "—" : keycode.DisplayText;
         stack.Children.Add(new TextBlock
         {
-            Text = string.IsNullOrEmpty(keycode.DisplayText) ? "—" : keycode.DisplayText,
-            FontSize = 10,
+            Text = keycodeDisplay,
+            FontSize = keycodeDisplay.Length >= 5 ? 10 : 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = GetBrush("TextFillColorPrimaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center

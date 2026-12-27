@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -7,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Controls;
 using VialNewUi.WinUi.Native;
 using Windows.Graphics;
+using WinRT.Interop;
 
 namespace VialNewUi.WinUi;
 
@@ -17,6 +20,14 @@ namespace VialNewUi.WinUi;
 public sealed partial class MainWindow : Window
 {
     private const string MockOptionTag = "__mock__";
+
+    // Window sizes in device-independent pixels (DIPs), scaled by the monitor's DPI.
+    private const int DefaultWidthDip = 1360;
+    private const int DefaultHeightDip = 860;
+    private const int MinWidthDip = 1120;
+    private const int MinHeightDip = 680;
+    private const uint MonitorDefaultToNearest = 2;
+    private const int MdtEffectiveDpi = 0;
 
     private readonly Stopwatch _startupTimer;
     private readonly List<DeviceEntry> _deviceEntries = [];
@@ -34,10 +45,10 @@ public sealed partial class MainWindow : Window
         _startupTimer = startupTimer;
         InitializeComponent();
 
-        // Enable native Windows 11 extended title bar and balanced default window size.
+        // Enable native Windows 11 extended title bar and open sized for the cursor's monitor.
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        AppWindow.Resize(new SizeInt32(1280, 800));
+        ConfigureInitialWindowBounds();
 
         RootGrid.Loaded += RootGrid_Loaded;
         Closed += MainWindow_Closed;
@@ -60,6 +71,7 @@ public sealed partial class MainWindow : Window
             _subscribedXamlRoot.Changed += XamlRoot_Changed;
         }
 
+        UpdateMinimumWindowSize();
         UpdatePerfHud();
 
         try
@@ -89,7 +101,87 @@ public sealed partial class MainWindow : Window
 
     private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args)
     {
+        UpdateMinimumWindowSize();
         UpdatePerfHud();
+    }
+
+    private void ConfigureInitialWindowBounds()
+    {
+        DisplayArea displayArea;
+        double scale;
+
+        if (GetCursorPos(out NativePoint cursorPoint))
+        {
+            displayArea = DisplayArea.GetFromPoint(
+                new PointInt32(cursorPoint.X, cursorPoint.Y),
+                DisplayAreaFallback.Primary);
+            scale = GetMonitorDpiScale(cursorPoint);
+        }
+        else
+        {
+            displayArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            scale = GetWindowDpiScale();
+        }
+
+        scale = Math.Max(1.0, scale);
+
+        int maxWorkW = Math.Max(640, displayArea.WorkArea.Width - 48);
+        int maxWorkH = Math.Max(480, displayArea.WorkArea.Height - 48);
+        int minW = Math.Min((int)Math.Round(MinWidthDip * scale), maxWorkW);
+        int minH = Math.Min((int)Math.Round(MinHeightDip * scale), maxWorkH);
+        int targetW = Math.Clamp((int)Math.Round(DefaultWidthDip * scale), minW, maxWorkW);
+        int targetH = Math.Clamp((int)Math.Round(DefaultHeightDip * scale), minH, maxWorkH);
+
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = minW;
+            presenter.PreferredMinimumHeight = minH;
+        }
+
+        int x = displayArea.WorkArea.X + (displayArea.WorkArea.Width - targetW) / 2;
+        int y = displayArea.WorkArea.Y + (displayArea.WorkArea.Height - targetH) / 2;
+        AppWindow.MoveAndResize(new RectInt32(x, y, targetW, targetH));
+    }
+
+    private void UpdateMinimumWindowSize()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter)
+        {
+            return;
+        }
+
+        DisplayArea displayArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+        double scale = _subscribedXamlRoot?.RasterizationScale ?? GetWindowDpiScale();
+        scale = Math.Max(1.0, scale);
+
+        int maxWorkW = Math.Max(640, displayArea.WorkArea.Width - 48);
+        int maxWorkH = Math.Max(480, displayArea.WorkArea.Height - 48);
+        presenter.PreferredMinimumWidth = Math.Min((int)Math.Round(MinWidthDip * scale), maxWorkW);
+        presenter.PreferredMinimumHeight = Math.Min((int)Math.Round(MinHeightDip * scale), maxWorkH);
+    }
+
+    private double GetMonitorDpiScale(NativePoint cursorPoint)
+    {
+        nint monitor = MonitorFromPoint(cursorPoint, MonitorDefaultToNearest);
+        if (monitor != 0 && GetDpiForMonitor(monitor, MdtEffectiveDpi, out uint dpiX, out _) == 0 && dpiX > 0)
+        {
+            return dpiX / 96.0;
+        }
+        return GetWindowDpiScale();
+    }
+
+    private double GetWindowDpiScale()
+    {
+        nint hwnd = WindowNative.GetWindowHandle(this);
+        if (hwnd != 0)
+        {
+            uint dpi = GetDpiForWindow(hwnd);
+            if (dpi > 0)
+            {
+                return dpi / 96.0;
+            }
+        }
+        return 1.0;
     }
 
     private void UpdatePerfHud()
@@ -431,4 +523,24 @@ public sealed partial class MainWindow : Window
     }
 
     private sealed record DeviceEntry(string Label, string Path);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 }

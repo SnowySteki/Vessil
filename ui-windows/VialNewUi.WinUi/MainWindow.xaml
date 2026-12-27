@@ -52,7 +52,7 @@
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" MinWidth="260" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -70,7 +70,7 @@
                     x:Name="DeviceComboBox"
                     Grid.Column="1"
                     HorizontalAlignment="Stretch"
-                    MinWidth="240"
+                    MinWidth="260"
                     SelectionChanged="DeviceComboBox_SelectionChanged" />
 
                 <Button
@@ -150,7 +150,7 @@
         <!-- Main content area -->
         <Grid Grid.Row="3" Margin="16,0,16,12">
             <!-- Live Keymap view -->
-            <Grid x:Name="KeymapView" RowSpacing="12">
+            <Grid x:Name="KeymapView" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -198,7 +198,8 @@
                 <!-- Keyboard canvas card -->
                 <Border
                     Grid.Row="1"
-                    Padding="20"
+                    Padding="12"
+                    MinHeight="280"
                     CornerRadius="12"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -244,12 +245,12 @@
                 <!-- Selected key details + read-only palette preview -->
                 <Border
                     Grid.Row="2"
-                    Padding="16,12"
+                    Padding="16,10"
                     CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
-                    <StackPanel Spacing="12">
+                    <StackPanel Spacing="8">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
