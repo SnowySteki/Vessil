@@ -6,7 +6,7 @@
 //!
 //! Callers must free every returned string using [`vial_free_string`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -17,10 +17,11 @@ use serde::Serialize;
 use vial_core::{
     apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog,
     keycode_catalog_for_keyboard, keycode_catalog_full, list_vial_devices, load_vil_file,
-    optimize_recorded_events, parse_keycode, parse_keycode_for_protocol, save_vil_file_atomic,
-    AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot, LightingState,
-    LightingUpdate, MacroAction, MacroMeasureResult, MacroSaveResult, MockVialKeyboard,
-    RealHidTransport, RecordedKeyEvent, RestoreSummary, TapDanceEntry, VialError, VialKeyboard,
+    optimize_recorded_events, parse_keycode, parse_keycode_for_protocol, qmk_settings_schema,
+    save_vil_file_atomic, AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot,
+    LightingState, LightingUpdate, MacroAction, MacroMeasureResult, MacroSaveResult,
+    MockVialKeyboard, RealHidTransport, RecordedKeyEvent, RestoreSummary, TapDanceEntry, VialError,
+    VialKeyboard,
 };
 
 #[derive(Serialize)]
@@ -186,6 +187,20 @@ impl Session {
         match self {
             Session::Mock(kb) => kb.save_lighting(),
             Session::Real(kb) => kb.save_lighting(),
+        }
+    }
+
+    fn set_qmk_setting(&mut self, qsid: u16, value: u32) -> Result<u32, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_qmk_setting(qsid, value),
+            Session::Real(kb) => kb.set_qmk_setting(qsid, value),
+        }
+    }
+
+    fn reset_qmk_settings(&mut self) -> Result<BTreeMap<u16, u32>, VialError> {
+        match self {
+            Session::Mock(kb) => kb.reset_qmk_settings(),
+            Session::Real(kb) => kb.reset_qmk_settings(),
         }
     }
 
@@ -846,6 +861,38 @@ pub extern "C" fn vial_session_save_lighting_json(session_id: u64) -> *mut c_cha
         Ok(()) => ok_json(true),
         Err(e) => err_json(e.to_string()),
     })
+}
+
+/// Returns the bundled QMK Settings UI schema (7 tabs, QSIDs 1..=27).
+#[no_mangle]
+pub extern "C" fn vial_qmk_settings_schema_json() -> *mut c_char {
+    guarded(|| ok_json(qmk_settings_schema()))
+}
+
+/// Writes one QMK Setting value (`qsid`) on an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_set_qmk_setting_json(
+    session_id: u64,
+    qsid: u16,
+    value: u32,
+) -> *mut c_char {
+    guarded(
+        || match with_session(session_id, |s| s.set_qmk_setting(qsid, value)) {
+            Ok(saved) => ok_json(saved),
+            Err(e) => err_json(e.to_string()),
+        },
+    )
+}
+
+/// Resets all QMK Settings to firmware defaults and returns the reloaded map.
+#[no_mangle]
+pub extern "C" fn vial_session_reset_qmk_settings_json(session_id: u64) -> *mut c_char {
+    guarded(
+        || match with_session(session_id, Session::reset_qmk_settings) {
+            Ok(values) => ok_json(values),
+            Err(e) => err_json(e.to_string()),
+        },
+    )
 }
 
 /// Saves the current session's keymap to a `.vil` file using safe atomic replacement.

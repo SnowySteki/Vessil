@@ -110,6 +110,10 @@ pub const CMD_VIAL_GET_UNLOCK_STATUS: u8 = 0x05;
 pub const CMD_VIAL_UNLOCK_START: u8 = 0x06;
 pub const CMD_VIAL_UNLOCK_POLL: u8 = 0x07;
 pub const CMD_VIAL_LOCK: u8 = 0x08;
+pub const CMD_VIAL_QMK_SETTINGS_QUERY: u8 = 0x09;
+pub const CMD_VIAL_QMK_SETTINGS_GET: u8 = 0x0A;
+pub const CMD_VIAL_QMK_SETTINGS_SET: u8 = 0x0B;
+pub const CMD_VIAL_QMK_SETTINGS_RESET: u8 = 0x0C;
 pub const CMD_VIAL_DYNAMIC_ENTRY_OP: u8 = 0x0D;
 
 // --- Vial dynamic entry sub-commands ---
@@ -297,6 +301,36 @@ pub fn build_vial_unlock_poll() -> [u8; MSG_LEN] {
 
 pub fn build_vial_lock() -> [u8; MSG_LEN] {
     packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_LOCK])
+}
+
+pub fn build_vial_qmk_settings_query(after_qsid: u16) -> [u8; MSG_LEN] {
+    let b = after_qsid.to_le_bytes();
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_QMK_SETTINGS_QUERY, b[0], b[1]])
+}
+
+pub fn build_vial_qmk_settings_get(qsid: u16) -> [u8; MSG_LEN] {
+    let b = qsid.to_le_bytes();
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_QMK_SETTINGS_GET, b[0], b[1]])
+}
+
+pub fn build_vial_qmk_settings_set(
+    qsid: u16,
+    value_bytes: &[u8],
+) -> Result<[u8; MSG_LEN], VialError> {
+    if 4 + value_bytes.len() > MSG_LEN {
+        return Err(VialError::Protocol(format!(
+            "QMK setting payload too large ({} bytes)",
+            value_bytes.len()
+        )));
+    }
+    let b = qsid.to_le_bytes();
+    let mut pkt = packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_QMK_SETTINGS_SET, b[0], b[1]]);
+    pkt[4..4 + value_bytes.len()].copy_from_slice(value_bytes);
+    Ok(pkt)
+}
+
+pub fn build_vial_qmk_settings_reset() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_QMK_SETTINGS_RESET])
 }
 
 pub fn build_vial_dynamic_get_counts() -> [u8; MSG_LEN] {

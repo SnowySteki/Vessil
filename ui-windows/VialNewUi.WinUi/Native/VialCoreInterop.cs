@@ -130,6 +130,15 @@ public static class VialCoreClient
     private static extern IntPtr vial_session_save_lighting_json(ulong sessionId);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_qmk_settings_schema_json();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_qmk_setting_json(ulong sessionId, ushort qsid, uint value);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_reset_qmk_settings_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_parse_keycode_json(byte[] exprUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -283,6 +292,15 @@ public static class VialCoreClient
 
     public static bool SaveLighting(ulong sessionId) =>
         UnwrapEnvelope<bool>(TakeAndFreeString(vial_session_save_lighting_json(sessionId)));
+
+    public static List<QmkSettingsTabDto> GetQmkSettingsSchema() =>
+        UnwrapEnvelope<List<QmkSettingsTabDto>>(TakeAndFreeString(vial_qmk_settings_schema_json()));
+
+    public static uint SetQmkSetting(ulong sessionId, ushort qsid, uint value) =>
+        UnwrapEnvelope<uint>(TakeAndFreeString(vial_session_set_qmk_setting_json(sessionId, qsid, value)));
+
+    public static Dictionary<string, uint> ResetQmkSettings(ulong sessionId) =>
+        UnwrapEnvelope<Dictionary<string, uint>>(TakeAndFreeString(vial_session_reset_qmk_settings_json(sessionId)));
 
     public static KeycodeLabelDto ParseKeycode(string expression) =>
         UnwrapEnvelope<KeycodeLabelDto>(
@@ -481,6 +499,9 @@ public sealed class RestoreSummaryDto
 
     [JsonPropertyName("alt_repeat_keys_updated")]
     public int AltRepeatKeysUpdated { get; set; }
+
+    [JsonPropertyName("settings_updated")]
+    public int SettingsUpdated { get; set; }
 }
 
 public sealed class TapDanceEntryDto
@@ -904,6 +925,45 @@ public sealed class KeyboardSnapshotDto
 
     [JsonPropertyName("lighting")]
     public LightingStateDto Lighting { get; set; } = new();
+
+    [JsonPropertyName("supported_qmk_settings")]
+    public List<ushort> SupportedQmkSettings { get; set; } = [];
+
+    [JsonPropertyName("qmk_settings")]
+    public Dictionary<string, uint> QmkSettings { get; set; } = [];
+}
+
+public sealed class QmkSettingsFieldDto
+{
+    [JsonPropertyName("qsid")]
+    public ushort Qsid { get; set; }
+
+    [JsonPropertyName("type")]
+    public string FieldType { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("width")]
+    public byte Width { get; set; } = 1;
+
+    [JsonPropertyName("bit")]
+    public byte Bit { get; set; }
+
+    [JsonPropertyName("min")]
+    public long? Min { get; set; }
+
+    [JsonPropertyName("max")]
+    public long? Max { get; set; }
+}
+
+public sealed class QmkSettingsTabDto
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("fields")]
+    public List<QmkSettingsFieldDto> Fields { get; set; } = [];
 }
 
 public sealed class LightingEffectInfoDto

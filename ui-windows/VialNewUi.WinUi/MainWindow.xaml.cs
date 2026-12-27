@@ -207,6 +207,7 @@ public sealed partial class MainWindow : Window
         MacroEditor.SetReadOnly(readOnly);
         LightingEditor.SetReadOnly(readOnly);
         DynamicEntriesView.SetReadOnly(readOnly);
+        QmkSettingsView.SetReadOnly(readOnly);
         UpdateLockBadge();
     }
 
@@ -473,6 +474,12 @@ public sealed partial class MainWindow : Window
                 IsReadOnlyActive,
                 OsLabelsToggle.IsOn);
 
+            QmkSettingsView.SetSession(
+                opened.SessionId,
+                opened.Snapshot,
+                _sessionLock,
+                IsReadOnlyActive);
+
             KeyboardMetaText.Text =
                 $"{opened.Snapshot.Name} · {opened.Snapshot.Rows}×{opened.Snapshot.Cols} · VIA v{opened.Snapshot.ViaProtocol} / Vial v{opened.Snapshot.VialProtocol}";
             SelectedKeyTitle.Text = "Click any key or rotary encoder above to select it.";
@@ -500,6 +507,7 @@ public sealed partial class MainWindow : Window
             MacroEditor.ClearSession();
             LightingEditor.ClearSession();
             DynamicEntriesView.ClearSession();
+            QmkSettingsView.ClearSession();
             UpdateSafetyUi();
             ShowError($"Could not open keyboard: {ex.Message}");
             StatusText.Text = "Failed to open selected keyboard.";
@@ -1641,6 +1649,7 @@ public sealed partial class MainWindow : Window
             MatrixCanvas.SetKeyboard(result.Snapshot, 0, _selectedLayoutOptions);
             MacroEditor.UpdateFromSnapshot(result.Snapshot);
             DynamicEntriesView.UpdateFromSnapshot(result.Snapshot);
+            QmkSettingsView.UpdateFromSnapshot(result.Snapshot);
 
             RestoreSummaryDto s = result.Summary;
             List<string> parts =
@@ -1671,6 +1680,10 @@ public sealed partial class MainWindow : Window
             if (s.AltRepeatKeysUpdated > 0)
             {
                 parts.Add($"{s.AltRepeatKeysUpdated} alt repeats");
+            }
+            if (s.SettingsUpdated > 0)
+            {
+                parts.Add($"{s.SettingsUpdated} settings");
             }
             string tail = s.MacrosSkippedLocked
                 ? " (unlock keyboard to restore macros)."
@@ -1739,6 +1752,7 @@ public sealed partial class MainWindow : Window
             || sender.SelectedItem == TabCombos
             || sender.SelectedItem == TabKeyOverrides
             || sender.SelectedItem == TabAltRepeatKey;
+        bool isQmkSettings = sender.SelectedItem == TabQmkSettings;
         bool isMatrix = sender.SelectedItem == TabMatrixTester;
 
         if (!isMacros)
@@ -1755,15 +1769,9 @@ public sealed partial class MainWindow : Window
         MacroEditor.Visibility = isMacros ? Visibility.Visible : Visibility.Collapsed;
         LightingEditor.Visibility = isLighting ? Visibility.Visible : Visibility.Collapsed;
         DynamicEntriesView.Visibility = isDynamic ? Visibility.Visible : Visibility.Collapsed;
+        QmkSettingsView.Visibility = isQmkSettings ? Visibility.Visible : Visibility.Collapsed;
         MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderView.Visibility = (!isKeymap && !isMacros && !isLighting && !isDynamic && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
-
-        if (!isKeymap && !isMacros && !isLighting && !isDynamic && !isMatrix)
-        {
-            PlaceholderTitle.Text = sender.SelectedItem.Text;
-            PlaceholderDescription.Text =
-                $"{sender.SelectedItem.Text} is planned for Step 4 (v2 full parity).";
-        }
+        PlaceholderView.Visibility = Visibility.Collapsed;
 
         SyncMatrixPollingState();
     }

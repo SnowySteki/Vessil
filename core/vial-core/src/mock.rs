@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use serde_json::json;
@@ -12,13 +13,15 @@ use crate::macros::{serialize_macros, MacroAction};
 use crate::protocol::{
     CMD_VIAL_DYNAMIC_ENTRY_OP, CMD_VIAL_GET_DEFINITION, CMD_VIAL_GET_ENCODER,
     CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE, CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIAL_LOCK,
-    CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL, CMD_VIAL_UNLOCK_START, CMD_VIA_GET_KEYBOARD_VALUE,
-    CMD_VIA_GET_LAYER_COUNT, CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER,
-    CMD_VIA_LIGHTING_GET_VALUE, CMD_VIA_LIGHTING_SAVE, CMD_VIA_LIGHTING_SET_VALUE,
-    CMD_VIA_MACRO_GET_BUFFER, CMD_VIA_MACRO_GET_BUFFER_SIZE, CMD_VIA_MACRO_GET_COUNT,
-    CMD_VIA_MACRO_SET_BUFFER, CMD_VIA_SET_KEYBOARD_VALUE, CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX,
-    DYNAMIC_VIAL_ALT_REPEAT_KEY_GET, DYNAMIC_VIAL_ALT_REPEAT_KEY_SET, DYNAMIC_VIAL_COMBO_GET,
-    DYNAMIC_VIAL_COMBO_SET, DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES, DYNAMIC_VIAL_KEY_OVERRIDE_GET,
+    CMD_VIAL_QMK_SETTINGS_GET, CMD_VIAL_QMK_SETTINGS_QUERY, CMD_VIAL_QMK_SETTINGS_RESET,
+    CMD_VIAL_QMK_SETTINGS_SET, CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL, CMD_VIAL_UNLOCK_START,
+    CMD_VIA_GET_KEYBOARD_VALUE, CMD_VIA_GET_LAYER_COUNT, CMD_VIA_GET_PROTOCOL_VERSION,
+    CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_LIGHTING_GET_VALUE, CMD_VIA_LIGHTING_SAVE,
+    CMD_VIA_LIGHTING_SET_VALUE, CMD_VIA_MACRO_GET_BUFFER, CMD_VIA_MACRO_GET_BUFFER_SIZE,
+    CMD_VIA_MACRO_GET_COUNT, CMD_VIA_MACRO_SET_BUFFER, CMD_VIA_SET_KEYBOARD_VALUE,
+    CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX, DYNAMIC_VIAL_ALT_REPEAT_KEY_GET,
+    DYNAMIC_VIAL_ALT_REPEAT_KEY_SET, DYNAMIC_VIAL_COMBO_GET, DYNAMIC_VIAL_COMBO_SET,
+    DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES, DYNAMIC_VIAL_KEY_OVERRIDE_GET,
     DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET, DYNAMIC_VIAL_TAP_DANCE_SET, MSG_LEN,
     VIALRGB_GET_INFO, VIALRGB_GET_MODE, VIALRGB_GET_SUPPORTED, VIALRGB_SET_MODE,
     VIA_LAYOUT_OPTIONS, VIA_SWITCH_MATRIX_STATE,
@@ -27,6 +30,32 @@ use crate::transport::HidTransport;
 
 /// Default number of unlock poll ticks before the virtual keyboard unlocks.
 const MOCK_UNLOCK_POLL_TICKS: u8 = 12;
+
+fn default_mock_qmk_settings() -> BTreeMap<u16, u32> {
+    BTreeMap::from([
+        (1, 0),    // Grave Escape flags
+        (2, 50),   // Combo term (ms)
+        (3, 0),    // Auto Shift flags
+        (4, 175),  // Auto Shift timeout (ms)
+        (5, 5),    // One Shot tap toggle
+        (6, 5000), // One Shot timeout (ms)
+        (7, 200),  // Tapping Term (ms)
+        (8, 0),    // Tap-Hold flags
+        (9, 10),   // Mousekey delay
+        (10, 20),  // Mousekey interval
+        (11, 8),   // Mousekey move delta
+        (12, 8),   // Mousekey max speed
+        (13, 40),  // Mousekey time to max
+        (14, 10),  // Mousekey wheel delay
+        (15, 80),  // Mousekey wheel interval
+        (16, 8),   // Mousekey wheel max speed
+        (17, 40),  // Mousekey wheel time to max
+        (18, 0),   // Tap code delay
+        (19, 80),  // Tap hold caps delay
+        (20, 5),   // Tapping toggle
+        (21, 128), // Magic flags (NKRO bit 7 enabled)
+    ])
+}
 
 /// Built-in virtual Vial keyboard for safe offline testing.
 ///
@@ -68,6 +97,7 @@ pub struct MockVialKeyboard {
     rgb_val: u8,
     rgb_max_brightness: u8,
     rgb_supported_effects: Vec<u16>,
+    qmk_settings: BTreeMap<u16, u32>,
 }
 
 impl Default for MockVialKeyboard {
@@ -252,6 +282,7 @@ impl MockVialKeyboard {
             rgb_val: 180,
             rgb_max_brightness: 200,
             rgb_supported_effects: vec![0, 2, 4, 5, 6, 13, 14, 16, 20, 29, 30, 39],
+            qmk_settings: default_mock_qmk_settings(),
         }
     }
 
@@ -497,6 +528,45 @@ impl HidTransport for MockVialKeyboard {
                     self.unlocked = false;
                     self.unlock_in_progress = false;
                     self.unlock_counter = 0;
+                }
+                CMD_VIAL_QMK_SETTINGS_QUERY => {
+                    let after = u16::from_le_bytes([packet[2], packet[3]]);
+                    let mut out = 0usize;
+                    let mut wrote_any = false;
+                    for &qsid in self.qmk_settings.keys() {
+                        if qsid > after && out + 2 <= MSG_LEN {
+                            resp[out..out + 2].copy_from_slice(&qsid.to_le_bytes());
+                            out += 2;
+                            wrote_any = true;
+                        }
+                    }
+                    if out + 2 <= MSG_LEN || !wrote_any {
+                        resp[out..out + 2].copy_from_slice(&0xFFFFu16.to_le_bytes());
+                    }
+                }
+                CMD_VIAL_QMK_SETTINGS_GET => {
+                    let qsid = u16::from_le_bytes([packet[2], packet[3]]);
+                    if let Some(&val) = self.qmk_settings.get(&qsid) {
+                        resp[0] = 0;
+                        let bytes = val.to_le_bytes();
+                        resp[1..5].copy_from_slice(&bytes);
+                    } else {
+                        resp[0] = 1;
+                    }
+                }
+                CMD_VIAL_QMK_SETTINGS_SET => {
+                    let qsid = u16::from_le_bytes([packet[2], packet[3]]);
+                    if let Some(slot) = self.qmk_settings.get_mut(&qsid) {
+                        let val = u32::from_le_bytes([packet[4], packet[5], packet[6], packet[7]]);
+                        *slot = val;
+                        resp[0] = 0;
+                    } else {
+                        resp[0] = 1;
+                    }
+                }
+                CMD_VIAL_QMK_SETTINGS_RESET => {
+                    self.qmk_settings = default_mock_qmk_settings();
+                    resp[0] = 0;
                 }
                 CMD_VIAL_DYNAMIC_ENTRY_OP => {
                     let sub = packet[2];

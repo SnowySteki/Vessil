@@ -14,6 +14,7 @@ pub mod lighting;
 pub mod macros;
 pub mod mock;
 pub mod protocol;
+pub mod qmk_settings;
 pub mod transport;
 
 pub use backup::{
@@ -50,4 +51,8 @@ pub use macros::{
 };
 pub use mock::MockVialKeyboard;
 pub use protocol::UnlockPollResult;
+pub use qmk_settings::{
+    decode_qsid_value, encode_qsid_value, qmk_settings_schema, qsid_width, QmkSettingsField,
+    QmkSettingsTab,
+};
 pub use transport::HidTransport;

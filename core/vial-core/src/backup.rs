@@ -3,6 +3,7 @@
 //! Saves always write to a sibling temporary file, flush to disk, and atomically replace
 //! the destination (with retry on Windows file locks) so an existing backup is never corrupted.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -42,6 +43,8 @@ pub struct VilBackup {
     #[serde(default)]
     pub alt_repeat_key: Vec<Value>,
     #[serde(default)]
+    pub settings: BTreeMap<String, u32>,
+    #[serde(default)]
     pub vial_protocol: Option<u32>,
     #[serde(default)]
     pub via_protocol: Option<u16>,
@@ -66,6 +69,8 @@ pub struct RestoreSummary {
     pub key_overrides_updated: usize,
     #[serde(default)]
     pub alt_repeat_keys_updated: usize,
+    #[serde(default)]
+    pub settings_updated: usize,
 }
 
 fn parse_uid_hex(uid_str: &str) -> Result<u64, VialError> {
@@ -139,6 +144,11 @@ pub fn export_vil_to_string(snapshot: &KeyboardSnapshot) -> Result<String, VialE
             .alt_repeat_keys
             .iter()
             .map(AltRepeatKeyEntry::to_vil_value)
+            .collect(),
+        settings: snapshot
+            .qmk_settings
+            .iter()
+            .map(|(k, v)| (k.to_string(), *v))
             .collect(),
         vial_protocol: Some(snapshot.vial_protocol),
         via_protocol: Some(snapshot.via_protocol),
@@ -337,6 +347,7 @@ pub fn apply_vil_backup<T: HidTransport>(
         combos_updated: 0,
         key_overrides_updated: 0,
         alt_repeat_keys_updated: 0,
+        settings_updated: 0,
     };
 
     // 1. Restore physical layout options when present
@@ -469,6 +480,20 @@ pub fn apply_vil_backup<T: HidTransport>(
         if kb.snapshot().alt_repeat_keys[idx] != entry {
             kb.set_alt_repeat_key(idx as u8, entry)?;
             summary.alt_repeat_keys_updated += 1;
+        }
+    }
+
+    // 6. Restore supported QMK Settings
+    for (k, &val) in &backup.settings {
+        let Ok(qsid) = k.parse::<u16>() else {
+            continue;
+        };
+        if !kb.snapshot().supported_qmk_settings.contains(&qsid) {
+            continue;
+        }
+        if kb.snapshot().qmk_settings.get(&qsid).copied() != Some(val) {
+            kb.set_qmk_setting(qsid, val)?;
+            summary.settings_updated += 1;
         }
     }
 

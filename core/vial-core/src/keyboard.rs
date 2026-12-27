@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::{self, Cursor, Write};
 
 use serde::{Deserialize, Serialize};
@@ -26,21 +27,24 @@ use crate::protocol::{
     build_via_rgblight_set_color, build_via_set_keycode, build_via_set_layout_options,
     build_vial_dynamic_get_counts, build_vial_dynamic_get_entry, build_vial_dynamic_set_entry,
     build_vial_get_definition, build_vial_get_encoder, build_vial_get_keyboard_id,
-    build_vial_get_size, build_vial_get_unlock_status, build_vial_lock, build_vial_set_encoder,
-    build_vial_unlock_poll, build_vial_unlock_start, build_vialrgb_get_supported,
-    build_vialrgb_set_mode, parse_via_keymap_chunk, parse_via_layer_count,
-    parse_via_layout_options, parse_via_macro_buffer_size, parse_via_macro_chunk,
-    parse_via_macro_count, parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder,
-    parse_vial_keyboard_id, parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status,
-    UnlockPollResult, BUFFER_FETCH_CHUNK, DYNAMIC_VIAL_ALT_REPEAT_KEY_GET,
-    DYNAMIC_VIAL_ALT_REPEAT_KEY_SET, DYNAMIC_VIAL_COMBO_GET, DYNAMIC_VIAL_COMBO_SET,
-    DYNAMIC_VIAL_KEY_OVERRIDE_GET, DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET,
-    DYNAMIC_VIAL_TAP_DANCE_SET, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES,
-    MAX_KEYMAP_BYTES, MAX_LAYERS, MAX_MACRO_BUFFER_BYTES, MAX_MATRIX_DIM, MSG_LEN,
-    QMK_BACKLIGHT_BRIGHTNESS, QMK_BACKLIGHT_EFFECT, QMK_RGBLIGHT_BRIGHTNESS, QMK_RGBLIGHT_COLOR,
-    QMK_RGBLIGHT_EFFECT, QMK_RGBLIGHT_EFFECT_SPEED, VIALRGB_GET_INFO, VIALRGB_GET_MODE,
-    VIAL_PROTOCOL_DYNAMIC,
+    build_vial_get_size, build_vial_get_unlock_status, build_vial_lock,
+    build_vial_qmk_settings_get, build_vial_qmk_settings_query, build_vial_qmk_settings_reset,
+    build_vial_qmk_settings_set, build_vial_set_encoder, build_vial_unlock_poll,
+    build_vial_unlock_start, build_vialrgb_get_supported, build_vialrgb_set_mode,
+    parse_via_keymap_chunk, parse_via_layer_count, parse_via_layout_options,
+    parse_via_macro_buffer_size, parse_via_macro_chunk, parse_via_macro_count,
+    parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder, parse_vial_keyboard_id,
+    parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status, UnlockPollResult,
+    BUFFER_FETCH_CHUNK, DYNAMIC_VIAL_ALT_REPEAT_KEY_GET, DYNAMIC_VIAL_ALT_REPEAT_KEY_SET,
+    DYNAMIC_VIAL_COMBO_GET, DYNAMIC_VIAL_COMBO_SET, DYNAMIC_VIAL_KEY_OVERRIDE_GET,
+    DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET, DYNAMIC_VIAL_TAP_DANCE_SET,
+    MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES, MAX_KEYMAP_BYTES, MAX_LAYERS,
+    MAX_MACRO_BUFFER_BYTES, MAX_MATRIX_DIM, MSG_LEN, QMK_BACKLIGHT_BRIGHTNESS,
+    QMK_BACKLIGHT_EFFECT, QMK_RGBLIGHT_BRIGHTNESS, QMK_RGBLIGHT_COLOR, QMK_RGBLIGHT_EFFECT,
+    QMK_RGBLIGHT_EFFECT_SPEED, VIALRGB_GET_INFO, VIALRGB_GET_MODE, VIAL_PROTOCOL_DYNAMIC,
+    VIAL_PROTOCOL_QMK_SETTINGS,
 };
+use crate::qmk_settings::{decode_qsid_value, encode_qsid_value, qsid_width};
 use crate::transport::HidTransport;
 
 /// Optional physical layout choice defined in `vial.json` (for example ANSI vs. ISO Enter).
@@ -108,6 +112,10 @@ pub struct KeyboardSnapshot {
     pub alt_repeat_keys: Vec<AltRepeatKeyEntry>,
     #[serde(default)]
     pub lighting: LightingState,
+    #[serde(default)]
+    pub supported_qmk_settings: Vec<u16>,
+    #[serde(default)]
+    pub qmk_settings: BTreeMap<u16, u32>,
 }
 
 /// Writer that refuses to grow past a fixed byte cap (guards against malformed compressed streams).
@@ -349,7 +357,11 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
     // 10. Read lighting state (QMK Backlight, QMK RGBLight, VialRGB) if declared in definition
     let lighting = read_lighting_from_transport(transport, &definition)?;
 
-    // 11. Read Vial security unlock status
+    // 11. Read supported QMK Settings (when Vial protocol >= 4)
+    let (supported_qmk_settings, qmk_settings) =
+        read_qmk_settings_from_transport(transport, vial_protocol)?;
+
+    // 12. Read Vial security unlock status
     let unlock_resp = transport.send_recv(&build_vial_get_unlock_status())?;
     let unlock = parse_vial_unlock_status(&unlock_resp);
 
@@ -383,7 +395,60 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         key_overrides: dynamic_state.key_overrides,
         alt_repeat_keys: dynamic_state.alt_repeat_keys,
         lighting,
+        supported_qmk_settings,
+        qmk_settings,
     })
+}
+
+fn read_qmk_settings_from_transport<T: HidTransport>(
+    transport: &mut T,
+    vial_protocol: u32,
+) -> Result<(Vec<u16>, BTreeMap<u16, u32>), VialError> {
+    if vial_protocol < VIAL_PROTOCOL_QMK_SETTINGS {
+        return Ok((Vec::new(), BTreeMap::new()));
+    }
+
+    let mut supported = Vec::new();
+    let mut cur = 0u16;
+    for _ in 0..64 {
+        if cur == 0xFFFF {
+            break;
+        }
+        let resp = transport.send_recv(&build_vial_qmk_settings_query(cur))?;
+        let mut next_cur = cur;
+        let mut saw_end = false;
+        for pair in resp.as_chunks::<2>().0 {
+            let qsid = u16::from_le_bytes([pair[0], pair[1]]);
+            if qsid == 0xFFFF {
+                saw_end = true;
+            } else if !supported.contains(&qsid) {
+                supported.push(qsid);
+            }
+            if qsid > next_cur {
+                next_cur = qsid;
+            }
+        }
+        if saw_end || next_cur <= cur {
+            break;
+        }
+        cur = next_cur;
+    }
+
+    let mut values = BTreeMap::new();
+    for &qsid in &supported {
+        if qsid_width(qsid).is_none() {
+            continue;
+        }
+        let resp = transport.send_recv(&build_vial_qmk_settings_get(qsid))?;
+        if resp[0] == 0 {
+            if let Ok(val) = decode_qsid_value(qsid, &resp[1..]) {
+                values.insert(qsid, val);
+            }
+        }
+    }
+
+    supported.sort_unstable();
+    Ok((supported, values))
 }
 
 fn read_lighting_from_transport<T: HidTransport>(
@@ -1012,6 +1077,31 @@ impl<T: HidTransport> VialKeyboard<T> {
     pub fn save_lighting(&mut self) -> Result<(), VialError> {
         self.transport.send_recv(&build_via_lighting_save())?;
         Ok(())
+    }
+
+    /// Writes one QMK Setting (`qsid`) to the keyboard and updates the cached snapshot.
+    pub fn set_qmk_setting(&mut self, qsid: u16, value: u32) -> Result<u32, VialError> {
+        let encoded = encode_qsid_value(qsid, value)?;
+        let pkt = build_vial_qmk_settings_set(qsid, &encoded)?;
+        let resp = self.transport.send_recv(&pkt)?;
+        if resp[0] != 0 {
+            return Err(VialError::Protocol(format!(
+                "Keyboard rejected QMK setting {qsid} (status {})",
+                resp[0]
+            )));
+        }
+        self.snapshot.qmk_settings.insert(qsid, value);
+        Ok(value)
+    }
+
+    /// Resets all QMK Settings to firmware defaults and reloads their current values.
+    pub fn reset_qmk_settings(&mut self) -> Result<BTreeMap<u16, u32>, VialError> {
+        self.transport.send_recv(&build_vial_qmk_settings_reset())?;
+        let (supported, values) =
+            read_qmk_settings_from_transport(&mut self.transport, self.snapshot.vial_protocol)?;
+        self.snapshot.supported_qmk_settings = supported;
+        self.snapshot.qmk_settings = values.clone();
+        Ok(values)
     }
 
     /// Begins the Vial security unlock sequence and returns the first poll status.
