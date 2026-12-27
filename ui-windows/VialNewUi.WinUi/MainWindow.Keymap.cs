@@ -624,7 +624,6 @@ public sealed partial class MainWindow
     {
         _selectedKeyInfo = e;
         UpdateSelectedKeyBanner(e);
-        UpdatePerfHud();
     }
 
     private void UpdateSelectedKeyBanner(SelectedKeyInfo e)

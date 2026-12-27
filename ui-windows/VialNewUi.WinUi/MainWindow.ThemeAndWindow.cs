@@ -110,7 +110,6 @@ public sealed partial class MainWindow
             _ => "mica"
         };
         ApplyBackdrop(backdropKey, persist: true);
-        UpdatePerfHud();
     }
 
     private void ApplyBackdrop(string backdropKey, bool persist)
@@ -205,7 +204,6 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("Matrix Tester keyboard isolation did not deactivate.");
             }
 
-            UpdatePerfHud();
             PersistCurrentSettings(immediate: true);
             WriteSmokeReport(coreVersion, themeCyclesOk: true, error: null);
         }

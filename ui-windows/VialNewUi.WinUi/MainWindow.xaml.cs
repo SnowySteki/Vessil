@@ -231,7 +231,6 @@ public sealed partial class MainWindow : Window
         UpdateMinimumWindowSize();
         UpdateTitleBarInsets();
         SyncNativeWindowTheme();
-        UpdatePerfHud();
 
         string coreVersion;
         try
@@ -350,7 +349,6 @@ public sealed partial class MainWindow : Window
             _lastDisplayId = displayArea.DisplayId.Value;
             UpdateMinimumWindowSize();
             UpdateTitleBarInsets();
-            UpdatePerfHud();
         }
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -373,7 +371,6 @@ public sealed partial class MainWindow : Window
         }
         UpdateMinimumWindowSize();
         UpdateTitleBarInsets();
-        UpdatePerfHud();
     }
 
     private bool IsReadOnlyActive => ReadOnlyToggle.IsOn;
@@ -851,7 +848,6 @@ public sealed partial class MainWindow : Window
             if (!_isClosing && myGeneration == Volatile.Read(ref _loadGeneration))
             {
                 SetLoading(false, string.Empty);
-                UpdatePerfHud();
             }
         }
     }
@@ -931,17 +927,6 @@ public sealed partial class MainWindow : Window
         _ => DynamicEntryKind.TapDance
     };
 
-
-    private void UpdatePerfHud()
-    {
-        double ramMb;
-        using (Process proc = Process.GetCurrentProcess())
-        {
-            ramMb = proc.WorkingSet64 / (1024.0 * 1024.0);
-        }
-        double scalePercent = (_subscribedXamlRoot?.RasterizationScale ?? 1.0) * 100.0;
-        PerfHudText.Text = $"Startup: {_startupMs:F0} ms | RAM: {ramMb:F0} MB | Scale: {scalePercent:F0}%";
-    }
 
     private void SetLoading(bool isLoading, string message)
     {
