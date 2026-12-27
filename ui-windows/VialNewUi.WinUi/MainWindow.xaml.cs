@@ -124,7 +124,7 @@ public sealed partial class MainWindow : Window
     {
         _isMatrixInputSuppressed = _initialized
             && !_isClosing
-            && ReferenceEquals(MainTabs.SelectedItem, TabMatrixTester)
+            && TabMatrixTester.IsChecked == true
             && !UiDialogGate.IsAnyOpen;
     }
 
@@ -884,9 +884,9 @@ public sealed partial class MainWindow : Window
     }
 
 
-    private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void MainTab_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_initialized || _isClosing || MainTabs.SelectedItem is not TabViewItem selectedTab)
+        if (!_initialized || _isClosing || sender is not RadioButton selectedTab)
         {
             return;
         }
@@ -928,13 +928,22 @@ public sealed partial class MainWindow : Window
     }
 
 
-    private DynamicEntryKind CurrentDynamicKind() => MainTabs.SelectedItem switch
+    private DynamicEntryKind CurrentDynamicKind()
     {
-        var item when ReferenceEquals(item, TabCombos) => DynamicEntryKind.Combo,
-        var item when ReferenceEquals(item, TabKeyOverrides) => DynamicEntryKind.KeyOverride,
-        var item when ReferenceEquals(item, TabAltRepeatKey) => DynamicEntryKind.AltRepeatKey,
-        _ => DynamicEntryKind.TapDance
-    };
+        if (TabCombos.IsChecked == true)
+        {
+            return DynamicEntryKind.Combo;
+        }
+        if (TabKeyOverrides.IsChecked == true)
+        {
+            return DynamicEntryKind.KeyOverride;
+        }
+        if (TabAltRepeatKey.IsChecked == true)
+        {
+            return DynamicEntryKind.AltRepeatKey;
+        }
+        return DynamicEntryKind.TapDance;
+    }
 
 
     private void SetLoading(bool isLoading, string message)

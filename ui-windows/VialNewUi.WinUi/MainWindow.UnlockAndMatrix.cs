@@ -275,7 +275,7 @@ public sealed partial class MainWindow
 
     private void SyncMatrixPollingState()
     {
-        bool shouldPoll = ReferenceEquals(MainTabs.SelectedItem, TabMatrixTester)
+        bool shouldPoll = TabMatrixTester.IsChecked == true
             && _sessionId.HasValue
             && _currentSnapshot?.Unlocked == true;
 
@@ -303,7 +303,7 @@ public sealed partial class MainWindow
         {
             return;
         }
-        if (!ReferenceEquals(MainTabs.SelectedItem, TabMatrixTester))
+        if (TabMatrixTester.IsChecked != true)
         {
             StopMatrixPolling();
             return;
