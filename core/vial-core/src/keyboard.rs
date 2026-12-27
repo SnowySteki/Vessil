@@ -90,6 +90,38 @@ impl Write for BoundedWriter {
     }
 }
 
+/// Standard 6-byte magic header for `.xz` streams (first byte is `0xFD` = 253).
+const XZ_MAGIC: [u8; 6] = [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00];
+
+/// Decompresses either an `.xz` stream (used by real `vial-qmk` firmware) or a raw `.lzma` stream,
+/// matching Python's `lzma.decompress()` default `FORMAT_AUTO` behavior.
+fn decompress_definition(compressed: &[u8]) -> Result<Vec<u8>, VialError> {
+    decompress_definition_with_limit(compressed, MAX_DECOMPRESSED_DEFINITION_BYTES)
+}
+
+fn decompress_definition_with_limit(compressed: &[u8], limit: usize) -> Result<Vec<u8>, VialError> {
+    let mut reader = Cursor::new(compressed);
+    let mut writer = BoundedWriter::new(limit);
+    let result = if compressed.starts_with(&XZ_MAGIC) {
+        lzma_rs::xz_decompress(&mut reader, &mut writer)
+    } else {
+        lzma_rs::lzma_decompress(&mut reader, &mut writer)
+    };
+
+    result.map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("safety limit") {
+            VialError::DefinitionTooLarge {
+                actual: limit.saturating_add(1),
+                limit,
+            }
+        } else {
+            VialError::Decompression(msg)
+        }
+    })?;
+    Ok(writer.buf)
+}
+
 /// Reads all metadata, layout geometry, keymap, encoders, and lock state from a keyboard.
 ///
 /// This function is **100% read-only**: it never sends any command that modifies EEPROM or settings.
@@ -125,21 +157,9 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
             .ok_or_else(|| VialError::Protocol("Definition block counter overflow".into()))?;
     }
 
-    // 3. Decompress LZMA payload with a strict output cap and parse JSON
-    let mut reader = Cursor::new(&compressed);
-    let mut writer = BoundedWriter::new(MAX_DECOMPRESSED_DEFINITION_BYTES);
-    lzma_rs::lzma_decompress(&mut reader, &mut writer).map_err(|e| {
-        let msg = e.to_string();
-        if msg.contains("safety limit") {
-            VialError::DefinitionTooLarge {
-                actual: MAX_DECOMPRESSED_DEFINITION_BYTES + 1,
-                limit: MAX_DECOMPRESSED_DEFINITION_BYTES,
-            }
-        } else {
-            VialError::Decompression(msg)
-        }
-    })?;
-    let definition: Value = serde_json::from_slice(&writer.buf)?;
+    // 3. Decompress XZ or LZMA payload with a strict output cap and parse JSON
+    let decompressed = decompress_definition(&compressed)?;
+    let definition: Value = serde_json::from_slice(&decompressed)?;
 
     // 4. Extract matrix dimensions, layout options, and physical KLE geometry
     let name = definition
@@ -356,6 +376,27 @@ mod tests {
     fn rejects_oversized_definition() {
         let mut transport = OversizedDefinitionTransport;
         let err = inspect_keyboard(&mut transport).expect_err("should reject oversized payload");
+        assert!(matches!(err, VialError::DefinitionTooLarge { .. }));
+    }
+
+    #[test]
+    fn decompresses_both_xz_and_lzma_definitions() {
+        let sample = br#"{"name":"Format Test"}"#;
+
+        let mut xz_bytes = Vec::new();
+        lzma_rs::xz_compress(&mut Cursor::new(sample), &mut xz_bytes)
+            .expect("xz_compress should succeed");
+        assert!(xz_bytes.starts_with(&XZ_MAGIC));
+        assert_eq!(decompress_definition(&xz_bytes).expect("xz"), sample);
+
+        let mut lzma_bytes = Vec::new();
+        lzma_rs::lzma_compress(&mut Cursor::new(sample), &mut lzma_bytes)
+            .expect("lzma_compress should succeed");
+        assert!(!lzma_bytes.starts_with(&XZ_MAGIC));
+        assert_eq!(decompress_definition(&lzma_bytes).expect("lzma"), sample);
+
+        let err = decompress_definition_with_limit(&xz_bytes, 8)
+            .expect_err("should reject oversized decompressed payload");
         assert!(matches!(err, VialError::DefinitionTooLarge { .. }));
     }
 

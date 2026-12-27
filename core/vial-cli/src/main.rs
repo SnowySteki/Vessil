@@ -126,7 +126,7 @@ fn print_snapshot(snap: &KeyboardSnapshot) {
         snap.rows, snap.cols, snap.layers
     );
     println!(
-        "Definition:    {} bytes (compressed LZMA)",
+        "Definition:    {} bytes (compressed XZ/LZMA)",
         snap.definition_bytes
     );
     println!("Physical keys: {} slots parsed", snap.keys.len());

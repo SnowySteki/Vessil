@@ -13,8 +13,8 @@ use crate::transport::HidTransport;
 
 /// Built-in virtual Vial keyboard for safe offline testing.
 ///
-/// Serves a real LZMA-compressed Vial JSON definition over the exact same
-/// 32-byte raw HID packet format as a physical keyboard.
+/// Serves a real XZ-compressed Vial JSON definition (matching `vial-qmk` firmware)
+/// over the exact same 32-byte raw HID packet format as a physical keyboard.
 pub struct MockVialKeyboard {
     via_protocol: u16,
     vial_protocol: u32,
@@ -73,8 +73,8 @@ impl MockVialKeyboard {
 
         let raw_json = serde_json::to_vec(&definition).expect("valid mock JSON");
         let mut compressed_definition = Vec::new();
-        lzma_rs::lzma_compress(&mut Cursor::new(&raw_json), &mut compressed_definition)
-            .expect("LZMA compression of mock definition should succeed");
+        lzma_rs::xz_compress(&mut Cursor::new(&raw_json), &mut compressed_definition)
+            .expect("XZ compression of mock definition should succeed");
 
         // Layer 0: realistic compact layout with basic keys + MO(1)
         let layer0 = vec![
