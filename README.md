@@ -22,10 +22,6 @@
 
 This is a personal vibe-coding project built with AI assistance (**Google Antigravity** with **Gemini** models). The current app icon (`assets/Vessil.png`) is an original **placeholder logo** designed in Figma and is separate from the official Vial logo.
 
-## Why I Built It
-
-I wanted a faster, cleaner desktop configurator for Vial and VIA keyboards that feels native on Windows 11 (and later macOS): crisp vector keys on 4K and mixed-DPI monitors, real Light/Dark theme switching, Mica/Acrylic translucency, and a built-in safety toggle so I don't accidentally overwrite my keyboard while inspecting it.
-
 ## Features
 
 - **Keymap & Layers:** Interactive vector canvas with sized/rotated keys, split layouts, rotary encoders, layout option toggles, searchable keycode palette, Win/Mac labels, and raw QMK `"Any"` keycode input.
@@ -72,14 +68,16 @@ Compare the printed hash with the matching line in `SHA256SUMS.txt`.
 | macOS | Native Swift AppKit app | Planned next (reuses the same Rust core) |
 | Linux | — | Not planned yet |
 
-## Future Plans & Feedback
+## Help Needed: Testing
 
-- Add real app screenshots to this README
-- Replace the placeholder icon with the final Figma design
-- Add Windows Authenticode code signing
-- Build the native macOS AppKit UI (`ui-macos/`)
+Vessil is an early release and I need help testing it! I can only test on my own setup, so feedback from people with different keyboards, monitors, and workflows is very welcome.
 
-Found a bug or have an idea? Open an issue on [GitHub Issues](https://github.com/SnowySteki/Vessil/issues).
+- **Try it safely first:** **Read-Only Safety** turns **ON** automatically whenever you connect a real keyboard, and you can test everything offline using the built-in **Virtual Test Keyboard**. (Back up your keymap with **Save .vil** before making edits to a real keyboard.)
+- **What helps most:**
+  - Confirming whether your Vial or VIA keyboard is detected and displays its layout, encoders, and layers correctly.
+  - Testing Macros, Tap Dance, Combos, Key Overrides, Alt Repeat, Lighting, QMK Settings, `.vil` backup/restore, and Matrix Tester.
+  - Checking Light/Dark theme switching, Mica/Acrylic/Solid backdrops, and scaling across different resolutions or multi-monitor DPI setups.
+- **How to report results:** Open an issue on [GitHub Issues](https://github.com/SnowySteki/Vessil/issues) with your keyboard model, Windows version, and what worked or broke (including anything saved in `error.log`, if created).
 
 <details>
 <summary><strong>Building from Source</strong></summary>
