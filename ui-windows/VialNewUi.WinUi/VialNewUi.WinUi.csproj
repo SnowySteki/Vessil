@@ -7,7 +7,7 @@
     <RootNamespace>VialNewUi.WinUi</RootNamespace>
     <AssemblyName>Vessil</AssemblyName>
     <ApplicationIcon>Assets\Vessil.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <Version>0.1.5</Version>
     <Product>Vessil</Product>
     <Description>Native desktop configurator for Vial and VIA mechanical keyboards</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
