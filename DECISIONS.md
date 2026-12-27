@@ -26,31 +26,37 @@ All big technical choices are recorded here in plain words with the date and rea
   - *`xz2` (C `liblzma` bindings):* Requires compiling/linking a native C library on Windows.
 - **Why `lzma-rs`:** Pure Rust, compiles cleanly on Windows and macOS with zero extra native dependencies. Verified on a real Sofle (`FC32:0287`) keyboard.
 
-## 2026-12-27 — WinUI 3 Packaging: Unpackaged Self-Contained Windows App SDK
+## 2026-12-27 — WinUI 3 Packaging: Unpackaged Self-Contained Windows App SDK & .NET 8
 
-- **Decision:** Configure `ui-windows/VialNewUi.WinUi` as an unpackaged (`WindowsPackageType=None`), Windows App SDK self-contained (`WindowsAppSDKSelfContained=true`) `.NET 8` desktop app (`Microsoft.WindowsAppSDK 1.7.260224002`), with `PerMonitorV2` DPI awareness in `app.manifest`.
+- **Decision:** Configure `ui-windows/VialNewUi.WinUi` as an unpackaged (`WindowsPackageType=None`), Windows App SDK self-contained (`WindowsAppSDKSelfContained=true`) `.NET 8` desktop app (`Microsoft.WindowsAppSDK 1.7.260224002`), with `PerMonitorV2` DPI awareness in `app.manifest`. For portable release packaging, `package-windows.ps1` runs `dotnet publish --self-contained true` so the .NET 8 runtime (`coreclr.dll`) is bundled alongside the Windows App Runtime.
 - **Other options considered:**
   - *MSIX-packaged WinUI 3:* Requires MSIX deployment and signing just to run locally during development.
-  - *Framework-dependent Windows App Runtime:* Requires end users to install the separate Windows App Runtime package first.
-- **Why unpackaged + self-contained:** Launches directly as a normal `.exe` alongside `vial_core.dll`, builds cleanly from the command line (`dotnet build`) without Visual Studio IDE, and simplifies portable/future distribution.
+  - *Framework-dependent .NET / Windows App Runtime:* Requires end users to install the separate .NET 8 Desktop Runtime and/or Windows App Runtime package first.
+- **Why unpackaged + self-contained:** Launches directly as a normal `.exe` alongside `vial_core.dll` with zero prerequisites on a clean Windows x64 PC, builds cleanly from the command line (`dotnet build`) without Visual Studio IDE, and keeps fast dev builds (`.\check.ps1` runs `--no-restore`).
 
-## 2026-12-27 — Session Handles in `vial-ffi`: Opaque `u64` IDs
+## 2026-12-27 — Session Handles in `vial-ffi`: Opaque `u64` IDs & Per-Session Locks
 
-- **Decision:** Keep open keyboard sessions (both `MockVialKeyboard` and `RealHidTransport`) inside a mutex-protected registry in `vial-ffi` and pass opaque `uint64_t` session IDs to C#/Swift.
+- **Decision:** Keep open keyboard sessions (both `MockVialKeyboard` and `RealHidTransport`) inside a registry map (`HashMap<u64, Arc<Mutex<Session>>>`) in `vial-ffi` and pass opaque `uint64_t` session IDs to C#/Swift. Each session has its own mutex (with poison recovery/removal), `.vil` disk I/O runs outside locks, and a `close_all_epoch` counter cancels any session opens racing with shutdown.
 - **Other options considered:**
   - *Raw heap pointers (`*mut Session`):* Risky across languages if a caller double-frees or uses a closed handle.
+  - *Single global mutex for all sessions:* Slow USB calls on one keyboard block reads/closes on other sessions.
   - *Stateless open-per-call:* Too slow and disruptive for live key edits, unlock countdown polling, and 50 ms matrix testing.
-- **Why `u64` IDs:** Safe against dangling pointers, clean error JSON if a closed ID is called, easy single-call cleanup (`vial_close_all_sessions_json`) on window close, and identical across WinUI 3 and AppKit.
+- **Why `u64` IDs + per-session locks:** Safe against dangling pointers, clean error JSON if a closed ID is called, never bricks the whole registry on a panic, easy single-call cleanup (`vial_close_all_sessions_json`) on window close, and identical across WinUI 3 and AppKit.
 
 ## 2026-12-27 — Safe `.vil` Backups: Sibling Temp File + Atomic Replace
 
 - **Decision:** Save `.vil` files by writing pretty JSON to a sibling `.tmp` file, flushing with `sync_all()`, and atomically replacing the target (using Win32 `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` and retry on Windows sharing/access locks).
 - **Why:** Prevents corrupted or half-written backup files if the app crashes or Windows Defender / sync tools briefly hold a lock.
 
-## 2026-12-27 — Real Keyboard Safety: Default Read-Only Toggle
+## 2026-12-27 — Real Keyboard Safety: Rust-Enforced Read-Only Mode
 
-- **Decision:** Add a toolbar **Read-Only Safety** toggle that defaults to **Off** on the Virtual Test Keyboard and **On** whenever a real USB keyboard is opened, blocking writes, unlocks, and `.vil` restores until explicitly turned off.
-- **Why:** Protects real keyboards from accidental clicks during daily inspection or testing while keeping virtual demos immediately interactive.
+- **Decision:** Enforce a `read_only` flag directly inside `core/vial-core` (`ensure_writable()`) and `vial-ffi`, synced to the toolbar **Read-Only Safety** toggle. Real USB keyboards default to **Read-Only ON** inside `vial-ffi` on open (blocking all writes, unlocks, locks, resets, and `.vil` restores even if a UI forgets to check), while the Virtual Test Keyboard defaults to **Off**.
+- **Why:** Protects real keyboards from accidental writes or UI bugs during daily inspection or testing while keeping virtual demos immediately interactive.
+
+## 2026-12-28 — Vial v5/v6 Keycodes & VIA v11/v12 Sideloading Rules
+
+- **Decision:** Support both Vial v5 and Vial v6 keycode tables and ranges inside `core/vial-core`, exposing `effective_keycode_protocol`, `effective_macro_protocol`, `macro_supports_delays`, and `macro_supports_ext_keycodes` on `KeyboardSnapshot`. Enforce VIA reply-command checking (`0x01..=0x12`), strict protocol gating for dynamic entries and QMK Settings, and Vial-only guards on sideloaded keyboards.
+- **Why:** Upstream Vial changed keycode encodings between v5 and v6 and VIA v11/v12 introduced distinct macro/protocol behaviors; deriving capabilities once in Rust keeps both WinUI 3 and future macOS AppKit accurate.
 
 ## 2026-12-27 — Macros Engine & Safe In-Window Recording
 

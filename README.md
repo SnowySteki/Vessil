@@ -40,7 +40,7 @@ This is a personal vibe-coding project built with AI assistance (**Google Antigr
 
 ## Download & Install (Windows Portable)
 
-`v0.1.0` is released as a **portable ZIP only** — no installer required.
+`v0.1.0` is released as a **standalone portable ZIP only** — no installer or separate .NET / Windows App Runtime install required.
 
 1. Download **`Vessil-v0.1.0-win-x64-portable.zip`** and **`SHA256SUMS.txt`** from the [Releases page](https://github.com/SnowySteki/Vessil/releases/latest).
 2. Extract the ZIP to any folder you like (for example, a Tools folder or USB drive).
@@ -121,7 +121,8 @@ See [DECISIONS.md](DECISIONS.md) for architecture notes and technical choices.
 - `core/vial-cli/` — Command-line tool to list devices and inspect keyboards read-only.
 - `ui-windows/VialNewUi.WinUi/` — Native Windows 11 WinUI 3 app (`Vessil.exe`).
 - `assets/` — App logo assets (`Vessil.png`).
-- `smoke-test-release.ps1` / `package-windows.ps1` — Release verification and portable ZIP + SHA-256 packaging scripts.
+- `scripts/init-msvc.ps1` — Shared MSVC / Windows SDK locator used by the PowerShell build and test scripts.
+- `smoke-test-release.ps1` / `package-windows.ps1` — Release verification and self-contained portable ZIP + SHA-256 packaging scripts.
 
 </details>
 
