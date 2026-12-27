@@ -1,0 +1,11 @@
+<UserControl
+    x:Class="VialNewUi.WinUi.Controls.KeyboardCanvasControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalAlignment="Stretch"
+    VerticalAlignment="Stretch">
+
+    <Viewbox Stretch="Uniform" StretchDirection="Both" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Canvas x:Name="KeyCanvas" Background="Transparent" />
+    </Viewbox>
+</UserControl>

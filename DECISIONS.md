@@ -19,12 +19,20 @@ All big technical choices are recorded here in plain words with the date and rea
   - *`csbindgen`:* Fast for raw C structs, but manual memory layout work for complex nested objects and strings.
 - **Why C ABI + JSON:** Zero fragile codegen, identical calling pattern from both C# (WinUI 3) and Swift (AppKit), easy to inspect and test, and Vial payloads are tiny so JSON speed is effectively instant.
 
-## 2026-12-27 — LZMA Decompression: Pure Rust `lzma-rs`
+## 2026-12-27 — LZMA Decompression: Pure Rust `lzma-rs` (XZ + LZMA Auto-Detect)
 
-- **Decision:** Use `lzma-rs` (`0.3`) to decompress embedded Vial keyboard definitions.
+- **Decision:** Use `lzma-rs` (`0.3`) and auto-detect `.xz` (`0xFD 37 7A 58 5A 00`) vs raw `.lzma` streams, with strict byte caps.
 - **Other options considered:**
   - *`xz2` (C `liblzma` bindings):* Requires compiling/linking a native C library on Windows.
-- **Why `lzma-rs`:** Pure Rust, compiles cleanly on Windows and macOS with zero extra native dependencies. (We will double-check real-world Vial keyboard streams once tested on hardware.)
+- **Why `lzma-rs`:** Pure Rust, compiles cleanly on Windows and macOS with zero extra native dependencies. Verified on a real Sofle (`FC32:0287`) keyboard.
+
+## 2026-12-27 — WinUI 3 Packaging: Unpackaged Self-Contained Windows App SDK
+
+- **Decision:** Configure `ui-windows/VialNewUi.WinUi` as an unpackaged (`WindowsPackageType=None`), Windows App SDK self-contained (`WindowsAppSDKSelfContained=true`) `.NET 8` desktop app (`Microsoft.WindowsAppSDK 1.7.260224002`), with `PerMonitorV2` DPI awareness in `app.manifest`.
+- **Other options considered:**
+  - *MSIX-packaged WinUI 3:* Requires MSIX deployment and signing just to run locally during development.
+  - *Framework-dependent Windows App Runtime:* Requires end users to install the separate Windows App Runtime package first.
+- **Why unpackaged + self-contained:** Launches directly as a normal `.exe` alongside `vial_core.dll`, builds cleanly from the command line (`dotnet build`) without Visual Studio IDE, and simplifies portable/future distribution.
 
 ## Open Decisions
 

@@ -1,0 +1,361 @@
+<Window
+    x:Class="VialNewUi.WinUi.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:VialNewUi.WinUi.Controls"
+    Title="Vial-NewUI (Prototype)">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="Base" />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Windows 11 title bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,140,0" VerticalAlignment="Stretch">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock
+                    Text="Vial-NewUI"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Border
+                    CornerRadius="4"
+                    Padding="6,2"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <TextBlock
+                        Text="Step 2B · Read-Only Prototype"
+                        FontSize="10"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- Top toolbar: Device selector, Refresh, Lock state, Backdrop tester, Metrics -->
+        <Border
+            Grid.Row="1"
+            Margin="16,0,16,8"
+            Padding="12,8"
+            CornerRadius="8"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock
+                    Grid.Column="0"
+                    Text="Keyboard"
+                    FontSize="12"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <ComboBox
+                    x:Name="DeviceComboBox"
+                    Grid.Column="1"
+                    HorizontalAlignment="Stretch"
+                    MinWidth="240"
+                    SelectionChanged="DeviceComboBox_SelectionChanged" />
+
+                <Button
+                    x:Name="RefreshButton"
+                    Grid.Column="2"
+                    Content="Refresh"
+                    Padding="12,6"
+                    Click="RefreshButton_Click" />
+
+                <Border
+                    x:Name="LockBadge"
+                    Grid.Column="3"
+                    CornerRadius="6"
+                    Padding="10,6"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <TextBlock
+                        x:Name="LockBadgeText"
+                        Text="—"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                </Border>
+
+                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="Backdrop"
+                        FontSize="12"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <ComboBox
+                        x:Name="BackdropComboBox"
+                        Width="144"
+                        SelectedIndex="0"
+                        SelectionChanged="BackdropComboBox_SelectionChanged">
+                        <ComboBoxItem Content="Mica" />
+                        <ComboBoxItem Content="Mica Alt" />
+                        <ComboBoxItem Content="Desktop Acrylic" />
+                        <ComboBoxItem Content="Solid" />
+                    </ComboBox>
+                </StackPanel>
+
+                <Border
+                    Grid.Column="5"
+                    CornerRadius="6"
+                    Padding="10,6"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <TextBlock
+                        x:Name="PerfHudText"
+                        Text="Startup: — | RAM: — | Scale: —"
+                        FontSize="10"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Original Vial tab bar (Keymap active, other tabs shown as clean placeholders) -->
+        <SelectorBar
+            x:Name="MainTabs"
+            Grid.Row="2"
+            Margin="16,0,16,8"
+            SelectionChanged="MainTabs_SelectionChanged">
+            <SelectorBarItem x:Name="TabKeymap" Text="Keymap" IsSelected="True" />
+            <SelectorBarItem x:Name="TabMacros" Text="Macros" />
+            <SelectorBarItem x:Name="TabLighting" Text="Lighting" />
+            <SelectorBarItem x:Name="TabTapDance" Text="Tap Dance" />
+            <SelectorBarItem x:Name="TabCombos" Text="Combos" />
+            <SelectorBarItem x:Name="TabKeyOverrides" Text="Key Overrides" />
+            <SelectorBarItem x:Name="TabQmkSettings" Text="QMK Settings" />
+            <SelectorBarItem x:Name="TabMatrixTester" Text="Matrix Tester" />
+        </SelectorBar>
+
+        <!-- Main content area -->
+        <Grid Grid.Row="3" Margin="16,0,16,12">
+            <!-- Live Keymap view -->
+            <Grid x:Name="KeymapView" RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Layers + Layout options bar -->
+                <Grid Grid.Row="0" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        Grid.Column="0"
+                        Padding="8"
+                        CornerRadius="8"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock
+                                Text="Layer"
+                                FontSize="12"
+                                VerticalAlignment="Center"
+                                Margin="4,0,0,0"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel x:Name="LayerButtonsPanel" Orientation="Horizontal" Spacing="4" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border
+                        x:Name="LayoutOptionsCard"
+                        Grid.Column="1"
+                        Padding="12,6"
+                        CornerRadius="8"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                        <StackPanel x:Name="LayoutOptionsPanel" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
+                    </Border>
+                </Grid>
+
+                <!-- Keyboard canvas card -->
+                <Border
+                    Grid.Row="1"
+                    Padding="20"
+                    CornerRadius="12"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <Grid>
+                        <controls:KeyboardCanvasControl
+                            x:Name="KeyboardCanvas"
+                            KeySelected="KeyboardCanvas_KeySelected" />
+
+                        <StackPanel
+                            x:Name="LoadingOverlay"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8"
+                            Visibility="Collapsed">
+                            <ProgressRing IsActive="True" Width="32" Height="32" />
+                            <TextBlock
+                                x:Name="LoadingText"
+                                Text="Reading keyboard..."
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <Border
+                            x:Name="ErrorBanner"
+                            Padding="16"
+                            CornerRadius="8"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                            <TextBlock
+                                x:Name="ErrorBannerText"
+                                TextWrapping="Wrap"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Selected key details + read-only palette preview -->
+                <Border
+                    Grid.Row="2"
+                    Padding="16,12"
+                    CornerRadius="8"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="SelectedKeyTitle"
+                                    Text="Click any key or rotary encoder above to inspect it."
+                                    FontSize="14"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <TextBlock
+                                    x:Name="SelectedKeySubtitle"
+                                    Text=""
+                                    FontSize="12"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+
+                            <TextBlock
+                                x:Name="KeyboardMetaText"
+                                Grid.Column="1"
+                                Text=""
+                                FontSize="12"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+
+                        <!-- Read-only preview of original Vial keycode palette categories -->
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border Background="Transparent" ToolTipService.ToolTip="Key editing arrives in Step 3 (read-only prototype).">
+                                <Button Content="Basic" IsEnabled="False" Padding="12,6" />
+                            </Border>
+                            <Border Background="Transparent" ToolTipService.ToolTip="Layer key editing arrives in Step 3 (read-only prototype).">
+                                <Button Content="Layers" IsEnabled="False" Padding="12,6" />
+                            </Border>
+                            <Border Background="Transparent" ToolTipService.ToolTip="Media key editing arrives in Step 3 (read-only prototype).">
+                                <Button Content="Media" IsEnabled="False" Padding="12,6" />
+                            </Border>
+                            <Border Background="Transparent" ToolTipService.ToolTip="Quantum &amp; custom keycodes arrive in Step 3 (read-only prototype).">
+                                <Button Content="Quantum" IsEnabled="False" Padding="12,6" />
+                            </Border>
+                            <Border Background="Transparent" ToolTipService.ToolTip="Raw QMK 'Any' keycode entry arrives in Step 3 (read-only prototype).">
+                                <Button Content="Any" IsEnabled="False" Padding="12,6" />
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Placeholder view for tabs coming in Step 3 / Step 4 -->
+            <Border
+                x:Name="PlaceholderView"
+                Visibility="Collapsed"
+                Padding="32"
+                CornerRadius="12"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+                    <TextBlock
+                        x:Name="PlaceholderTitle"
+                        Text="Coming Soon"
+                        FontSize="20"
+                        FontWeight="SemiBold"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <TextBlock
+                        x:Name="PlaceholderDescription"
+                        Text="This screen is part of the next milestone after the Step 2B canvas and blur prototype."
+                        FontSize="14"
+                        TextWrapping="Wrap"
+                        TextAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Bottom status bar -->
+        <Border
+            Grid.Row="4"
+            Padding="16,8"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0"
+            Background="{ThemeResource SubtleFillColorTransparentBrush}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    x:Name="StatusText"
+                    Grid.Column="0"
+                    Text="Ready — read-only mode (no changes are written to your keyboard)."
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock
+                    x:Name="CoreVersionText"
+                    Grid.Column="1"
+                    Text="vial_core"
+                    FontSize="10"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

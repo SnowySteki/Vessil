@@ -40,4 +40,21 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+Write-Host "==> Building Rust core DLL (vial-ffi)..." -ForegroundColor Cyan
+cargo build -p vial-ffi
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "vial-ffi build failed." -ForegroundColor Red
+    exit $LASTEXITCODE
+}
+
+$winUiProj = "ui-windows\VialNewUi.WinUi\VialNewUi.WinUi.csproj"
+if (Test-Path $winUiProj) {
+    Write-Host "==> Building WinUI 3 app (warnings as errors)..." -ForegroundColor Cyan
+    dotnet build $winUiProj -p:Platform=x64 -r win-x64 --no-restore
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "WinUI 3 build failed." -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
+}
+
 Write-Host "==> All checks passed!" -ForegroundColor Green
