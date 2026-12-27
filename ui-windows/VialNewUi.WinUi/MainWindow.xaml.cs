@@ -21,7 +21,7 @@ using WinRT.Interop;
 namespace VialNewUi.WinUi;
 
 /// <summary>
-/// Main window for Vial-NewUI: device auto-detect, Read-Only Safety toggle,
+/// Main window for Vessil: device auto-detect, Read-Only Safety toggle,
 /// keymap editor, macros, lighting, dynamic entries, QMK settings, matrix tester,
 /// atomic .vil backup/restore, Light/Dark theme sync, mixed-DPI polish, and saved settings.
 /// </summary>
@@ -134,6 +134,11 @@ public sealed partial class MainWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Vessil.ico");
+        if (File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
         PortableBadge.Visibility = AppStorage.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
 
         // Apply saved preferences before the window is first painted.

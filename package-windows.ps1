@@ -41,13 +41,13 @@ if (-not $SkipSmokeTest) {
 }
 
 $releaseOut = Join-Path $PSScriptRoot "ui-windows\VialNewUi.WinUi\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64"
-if (-not (Test-Path (Join-Path $releaseOut "VialNewUi.WinUi.exe"))) {
+if (-not (Test-Path (Join-Path $releaseOut "Vessil.exe"))) {
     Write-Host "Could not find Release output at $releaseOut" -ForegroundColor Red
     exit 1
 }
 
 $distRoot = Join-Path $PSScriptRoot "dist"
-$packageName = "Vial-NewUI-v$Version-win-x64"
+$packageName = "Vessil-v$Version-win-x64-portable"
 $stageDir = Join-Path $distRoot $packageName
 $zipPath = Join-Path $distRoot "$packageName.zip"
 $sumsPath = Join-Path $distRoot "SHA256SUMS.txt"
@@ -67,14 +67,19 @@ if (Test-Path $readmeSrc) {
     Copy-Item -Path $readmeSrc -Destination (Join-Path $stageDir "README.md") -Force
 }
 
-$portableNote = @"
-To run Vial-NewUI in portable mode, rename this file to portable.txt.
-When portable.txt sits next to VialNewUi.WinUi.exe, settings.json and error.log
-are stored inside a local .\data\ subfolder instead of %LOCALAPPDATA%\Vial-NewUI.
-"@
-Set-Content -Path (Join-Path $stageDir "portable.txt.example") -Value $portableNote -Encoding UTF8
+$licenseSrc = Join-Path $PSScriptRoot "LICENSE"
+if (Test-Path $licenseSrc) {
+    Copy-Item -Path $licenseSrc -Destination (Join-Path $stageDir "LICENSE") -Force
+}
 
-$stagedExe = Join-Path $stageDir "VialNewUi.WinUi.exe"
+$portableNote = @"
+Vessil Portable Mode is enabled by this file (portable.txt).
+While portable.txt sits next to Vessil.exe, settings.json and error.log are stored
+inside a local .\data\ subfolder. Delete portable.txt to use %LOCALAPPDATA%\Vessil instead.
+"@
+Set-Content -Path (Join-Path $stageDir "portable.txt") -Value $portableNote -Encoding UTF8
+
+$stagedExe = Join-Path $stageDir "Vessil.exe"
 $stagedDll = Join-Path $stageDir "vial_core.dll"
 
 if (-not [string]::IsNullOrWhiteSpace($SignCertThumbprint)) {
@@ -124,7 +129,7 @@ Write-Host "==> Writing SHA-256 checksums to $sumsPath..." -ForegroundColor Cyan
 $lines = @()
 foreach ($item in @(
     @{ Path = $zipPath; Label = "$packageName.zip" },
-    @{ Path = $stagedExe; Label = "$packageName/VialNewUi.WinUi.exe" },
+    @{ Path = $stagedExe; Label = "$packageName/Vessil.exe" },
     @{ Path = $stagedDll; Label = "$packageName/vial_core.dll" }
 )) {
     if (Test-Path $item.Path) {

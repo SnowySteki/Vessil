@@ -47,7 +47,7 @@ public static class AppStorage
             }
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Vial-NewUI");
+                "Vessil");
         }
     }
 

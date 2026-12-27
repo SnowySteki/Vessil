@@ -1,4 +1,4 @@
-//! Shared Rust core for Vial-NewUI.
+//! Shared Rust core for Vessil.
 //!
 //! Designed to power both the Windows WinUI 3 interface and a future macOS AppKit interface
 //! through `vial-ffi`.

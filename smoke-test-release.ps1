@@ -30,13 +30,13 @@ $proj = "ui-windows\VialNewUi.WinUi\VialNewUi.WinUi.csproj"
 dotnet build $proj -c Release -p:Platform=x64 -r win-x64 --no-restore
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exe = Join-Path $PSScriptRoot "ui-windows\VialNewUi.WinUi\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\VialNewUi.WinUi.exe"
+$exe = Join-Path $PSScriptRoot "ui-windows\VialNewUi.WinUi\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Vessil.exe"
 if (-not (Test-Path $exe)) {
     Write-Host "Could not find Release executable at $exe" -ForegroundColor Red
     exit 1
 }
 
-$tempDir = Join-Path $env:TEMP "vial-newui-smoke-$PID"
+$tempDir = Join-Path $env:TEMP "vessil-smoke-$PID"
 $reportPath = Join-Path $tempDir "smoke-report.json"
 $settingsPath = Join-Path $tempDir "settings.json"
 $errorLogPath = Join-Path $tempDir "error.log"
@@ -67,11 +67,11 @@ try {
 
     # Verify zero leftover processes pointing to the Release executable.
     $exeFull = (Resolve-Path $exe).Path
-    $leftovers = Get-Process -Name "VialNewUi.WinUi" -ErrorAction SilentlyContinue | Where-Object {
+    $leftovers = Get-Process -Name "Vessil" -ErrorAction SilentlyContinue | Where-Object {
         try { $_.Path -eq $exeFull } catch { $false }
     }
     if ($leftovers) {
-        Write-Host "Found leftover VialNewUi.WinUi process(es) after exit." -ForegroundColor Red
+        Write-Host "Found leftover Vessil process(es) after exit." -ForegroundColor Red
         exit 1
     }
 

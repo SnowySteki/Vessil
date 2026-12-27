@@ -5,7 +5,11 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>VialNewUi.WinUi</RootNamespace>
-    <AssemblyName>VialNewUi.WinUi</AssemblyName>
+    <AssemblyName>Vessil</AssemblyName>
+    <ApplicationIcon>Assets\Vessil.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Product>Vessil</Product>
+    <Description>Native desktop configurator for Vial and VIA mechanical keyboards</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
@@ -21,6 +25,15 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.260224002" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\Vessil.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\Vessil.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <!-- Copy the compiled Rust core DLL right beside the WinUI 3 executable. -->

@@ -3,6 +3,7 @@ name = "vial-cli"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 vial-core = { path = "../vial-core" }

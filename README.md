@@ -1,82 +1,133 @@
-# Vial-NewUI
+<p align="center">
+  <img src="assets/Vessil.png" width="128" alt="Vessil logo" />
+</p>
 
-A modern desktop rewrite of [vial-gui](https://github.com/vial-kb/vial-gui) for configuring Vial-compatible mechanical keyboards.
+<h1 align="center">Vessil</h1>
 
-- **Current status:** Step 5A (Windows Desktop Polish & Release Tooling) implemented — **System/Light/Dark theme sync** (using `{ThemeResource}` styles + native title bar/DWM sync), **mixed-DPI & cursor-monitor bounds**, **versioned atomic `settings.json`**, **portable mode (`portable.txt`)**, **capped `error.log`**, **clean exit / crash HID cleanup**, **Release smoke-test script**, and **Windows packager with SHA-256 checksums & optional signing hook**. Manual desktop testing checklist is saved in `TODO.md`.
-- **Planned next:** Step 5B (final app name, license confirmation, icon, and code signing) and Step 6 (macOS native **AppKit** `ui-macos/`).
+<p align="center">
+  A fast, native desktop configurator for Vial &amp; VIA mechanical keyboards.
+</p>
+
+<p align="center">
+  <strong>v0.1.0</strong> &nbsp;·&nbsp;
+  <strong>GPL-3.0</strong> &nbsp;·&nbsp;
+  <strong>Windows x64 (Portable)</strong>
+</p>
+
+> **Unofficial client:** Vessil is an independent project and is not affiliated with or endorsed by the official Vial team.
+
+---
+
+## Transparency
+
+This is a personal vibe-coding project built with AI assistance (**Google Antigravity** with **Gemini** models). The current app icon (`assets/Vessil.png`) is an original **placeholder logo** designed in Figma and is separate from the official Vial logo.
+
+## Why I Built It
+
+I wanted a faster, cleaner desktop configurator for Vial and VIA keyboards that feels native on Windows 11 (and later macOS): crisp vector keys on 4K and mixed-DPI monitors, real Light/Dark theme switching, Mica/Acrylic translucency, and a built-in safety toggle so I don't accidentally overwrite my keyboard while inspecting it.
+
+## Features
+
+- **Keymap & Layers:** Interactive vector canvas with sized/rotated keys, split layouts, rotary encoders, layout option toggles, searchable keycode palette, Win/Mac labels, and raw QMK `"Any"` keycode input.
+- **Macros & Safe Recorder:** Visual step builder (`Text`, `Tap`, `Down`, `Up`, `Delay`), live EEPROM memory bar, and a window-only keystroke recorder (no global OS keyboard hooks).
+- **Dynamic Entries:** Edit **Tap Dance**, **Combos**, **Key Overrides**, and **Alt Repeat Key** slots.
+- **Lighting:** Configure QMK Backlight, RGBLight, and VialRGB effects, brightness, speed, and color.
+- **QMK Settings:** All 7 standard tabs (Magic, Grave Escape, Tap-Hold, Auto Shift, Combo, One Shot Keys, Mouse keys).
+- **Matrix Tester:** Live switch testing that polls only while open and unlocked, and blocks keyboard shortcuts/Tab/Alt from interacting with the UI while you test keys.
+- **Safe `.vil` Backups:** Atomic temp-file writes and UID validation when saving or restoring backups.
+- **VIA JSON Sideloading:** Load local VIA `.json` layout definitions for hardware or virtual testing.
+- **Read-Only Safety Toggle:** Automatically turns **ON** whenever a real USB keyboard is connected so nothing writes until you turn it off.
+- **Virtual Test Keyboard:** Safe offline built-in keyboard for trying every feature without hardware.
+- **Theme, Backdrop & Portable Mode:** System / Light / Dark sync, Mica / Mica Alt / Desktop Acrylic / Solid backdrops, mixed-DPI scaling, and `portable.txt` support.
+
+> *Screenshots coming soon.*
+
+## Download & Install (Windows Portable)
+
+`v0.1.0` is released as a **portable ZIP only** — no installer required.
+
+1. Download **`Vessil-v0.1.0-win-x64-portable.zip`** and **`SHA256SUMS.txt`** from the [Releases page](https://github.com/SnowySteki/Vessil/releases/latest).
+2. Extract the ZIP to any folder you like (for example, a Tools folder or USB drive).
+3. Run **`Vessil.exe`**.
+
+Because `portable.txt` is included beside `Vessil.exe`, your `settings.json` and `error.log` stay inside a local `.\data\` folder. Delete `portable.txt` if you prefer storing settings in `%LOCALAPPDATA%\Vessil`.
+
+### Windows SmartScreen & Code Signing
+
+`v0.1.0` is **unsigned** (Windows code signing is planned for a later release). Windows SmartScreen may show a warning on first launch — click **More info → Run anyway** after verifying the SHA-256 checksum below.
+
+### Verify SHA-256 Checksum (PowerShell)
+
+```powershell
+Get-FileHash .\Vessil-v0.1.0-win-x64-portable.zip -Algorithm SHA256
+```
+
+Compare the printed hash with the matching line in `SHA256SUMS.txt`.
 
 ## Platforms
 
 | Platform | Component | Status |
 | :--- | :--- | :--- |
-| Windows (x64) | Rust core + FFI DLL + CLI | Step 4 (v2 Parity) implemented & tested on virtual keyboard (Step 2 read-only verified on real Sofle `FC32:0287`) |
-| Windows (x64) | WinUI 3 desktop app | Step 5A (Desktop Polish & Release Tooling) implemented; manual desktop test checklist in `TODO.md` |
-| macOS | AppKit desktop app | Planned later (Step 6) |
+| Windows (x64) | Rust core + WinUI 3 desktop app | **Available now** (`v0.1.0` portable ZIP) |
+| macOS | Native Swift AppKit app | Planned next (reuses the same Rust core) |
+| Linux | — | Not planned yet |
 
-## Prerequisites
+## Future Plans & Feedback
+
+- Add real app screenshots to this README
+- Replace the placeholder icon with the final Figma design
+- Add Windows Authenticode code signing
+- Build the native macOS AppKit UI (`ui-macos/`)
+
+Found a bug or have an idea? Open an issue on [GitHub Issues](https://github.com/SnowySteki/Vessil/issues).
+
+<details>
+<summary><strong>Building from Source</strong></summary>
+
+### Prerequisites
 
 - Rust (`rustc` / `cargo` with MSVC build tools on Windows)
 - .NET 8 SDK (`Microsoft.DotNet.SDK.8`)
 - Git
 
-## Quick Commands
-
-Run the fast check (Rust formatting, Clippy with warnings as errors, unit tests, `vial_core.dll`, and WinUI 3 build):
+### Commands
 
 ```powershell
+# Run formatting, Clippy (warnings as errors), unit tests, vial_core.dll, and WinUI 3 build
 .\check.ps1
-```
 
-Build and launch the WinUI 3 prototype app:
-
-```powershell
+# Build and launch the WinUI 3 app locally
 .\run-winui.ps1
-```
 
-Test the virtual built-in keyboard (safe, no hardware required):
-
-```powershell
-cargo run -p vial-cli -- inspect --mock
-```
-
-List connected Vial/VIA keyboards (read-only):
-
-```powershell
-cargo run -p vial-cli -- list
-```
-
-Safely inspect a real connected keyboard by its index from `list` (100% read-only — sends no write commands):
-
-```powershell
-cargo run -p vial-cli -- inspect --device 0
-```
-
-Build the shared C-ABI library (`target\debug\vial_core.dll`) for WinUI 3 / future AppKit:
-
-```powershell
-cargo build -p vial-ffi
-```
-
-Build the real Release app and run the automated smoke test (startup time, RAM, theme cycle, `settings.json`, `error.log`, clean exit):
-
-```powershell
+# Build Release binary and run automated smoke test (virtual keyboard only)
 .\smoke-test-release.ps1
-```
 
-Package the Windows x64 Release zip into `dist\` with `SHA256SUMS.txt` (pass `-SignCertThumbprint <thumbprint>` when a code-signing certificate is configured):
-
-```powershell
+# Build Release portable ZIP + SHA256SUMS.txt in dist\
 .\package-windows.ps1
 ```
 
-## Portable Mode
+Inspect keyboards from the command line (safe, read-only):
 
-Settings (`settings.json`) and capped crash logs (`error.log`) normally live in `%LOCALAPPDATA%\Vial-NewUI`. To run in portable mode instead, place an empty `portable.txt` file next to `VialNewUi.WinUi.exe`; the app will show a **Portable** badge in the title bar and store data inside `.\data\`.
+```powershell
+cargo run -p vial-cli -- inspect --mock
+cargo run -p vial-cli -- list
+cargo run -p vial-cli -- inspect --device 0
+```
 
-## Project Layout
+See [DECISIONS.md](DECISIONS.md) for architecture notes and technical choices.
 
-- `core/vial-core/` — USB HID communication, Vial/VIA protocol packets (read/write, unlock, matrix, macros, dynamic entries, lighting, QMK settings, VIA JSON sideloading), LZMA decompression, KLE layout parser, categorized keycode catalog + `"Any"` parser (`M0..` v5/v6, `TD(0)..`), atomic `.vil` backup/restore, and a built-in virtual keyboard.
-- `core/vial-ffi/` — Thin C-compatible wrapper (`vial_core.dll` + `include/vial_ffi.h`) exposing session handles and UTF-8 JSON envelopes.
-- `core/vial-cli/` — Simple command-line tool to list devices and safely inspect a keyboard read-only.
-- `ui-windows/VialNewUi.WinUi/` — Native Windows 11 WinUI 3 desktop app (Mica/Acrylic/Solid backdrop, System/Light/Dark theme sync, mixed-DPI bounds, portable mode, atomic `settings.json`, DPI-aware keyboard canvas, Read-Only Safety toggle, Keymap, Macros, Lighting, Tap Dance, Combos, Key Overrides, Alt Repeat, QMK Settings, Matrix Tester, `.vil` save/load, VIA JSON sideloading).
-- `smoke-test-release.ps1` / `package-windows.ps1` — Release verification and zip + SHA-256 packaging scripts (with optional `signtool.exe` signing).
+### Project Layout
+
+- `core/vial-core/` — USB HID communication, Vial/VIA protocol packets, LZMA decompression, KLE layout parser, keycode catalog, atomic `.vil` backups, and built-in virtual keyboard.
+- `core/vial-ffi/` — Thin C-ABI wrapper (`vial_core.dll` + `include/vial_ffi.h`) returning UTF-8 JSON envelopes.
+- `core/vial-cli/` — Command-line tool to list devices and inspect keyboards read-only.
+- `ui-windows/VialNewUi.WinUi/` — Native Windows 11 WinUI 3 app (`Vessil.exe`).
+- `assets/` — App logo assets (`Vessil.png`).
+- `smoke-test-release.ps1` / `package-windows.ps1` — Release verification and portable ZIP + SHA-256 packaging scripts.
+
+</details>
+
+## Credits & License
+
+- Built for keyboards running [Vial](https://get.vial.today/) ([vial-kb/vial-gui](https://github.com/vial-kb/vial-gui)), [QMK](https://qmk.fm/), and [VIA](https://www.caniusevia.com/).
+- Licensed under the **GNU General Public License v3.0 (GPL-3.0-or-later)** — see [LICENSE](LICENSE).

@@ -1356,7 +1356,7 @@ mod tests {
         let mut mock = MockVialKeyboard::new();
         let snap = inspect_keyboard(&mut mock).expect("mock inspect should succeed");
 
-        assert_eq!(snap.name, "Vial-NewUI Virtual 4x5");
+        assert_eq!(snap.name, "Vessil Virtual 4x5");
         assert_eq!(snap.via_protocol, 9);
         assert_eq!(snap.vial_protocol, 6);
         assert_eq!((snap.rows, snap.cols, snap.layers), (4, 5, 2));

@@ -1050,7 +1050,7 @@ mod tests {
     fn mock_ffi_returns_ok_json_and_frees_cleanly() {
         let value = take_json(vial_inspect_mock_json());
         assert_eq!(value["ok"], true);
-        assert_eq!(value["data"]["name"], "Vial-NewUI Virtual 4x5");
+        assert_eq!(value["data"]["name"], "Vessil Virtual 4x5");
         assert_eq!(value["data"]["layers"], 2);
     }
 

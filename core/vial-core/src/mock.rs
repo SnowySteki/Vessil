@@ -109,7 +109,7 @@ impl Default for MockVialKeyboard {
 impl MockVialKeyboard {
     pub fn new() -> Self {
         let definition = json!({
-            "name": "Vial-NewUI Virtual 4x5",
+            "name": "Vessil Virtual 4x5",
             "vendorId": "0xFEED",
             "productId": "0x0001",
             "lighting": "vialrgb",
@@ -170,7 +170,7 @@ impl MockVialKeyboard {
         let initial_macros = vec![
             vec![
                 MacroAction::Text {
-                    text: "Hello from Vial-NewUI!".into(),
+                    text: "Hello from Vessil!".into(),
                 },
                 MacroAction::Tap {
                     keycodes: vec![decode_keycode_for_protocol(0x0028, 6)], // KC_ENT

@@ -77,11 +77,15 @@ All big technical choices are recorded here in plain words with the date and rea
 
 - **Decision:** Use **Vessil** as the app name (subtitle: *for Vial & VIA keyboards*).
 - **Why:** Distinct from the upstream `vial-kb` project and official Vial branding, no keyboard app uses this exact spelling, and it nods to a glass vessel matching the app's translucent UI.
-- **Note:** Renaming window titles, packaging, bundle IDs, or project folders is pending explicit user approval.
+- **Status:** Window title, title bar, `%LOCALAPPDATA%\Vessil`, `Vessil.exe`, virtual keyboard label, and portable release package are branded as **Vessil** (internal source folder names stay `ui-windows/VialNewUi.WinUi` for stability).
+
+## 2026-12-27 — License, Placeholder Logo & Portable-Only Release
+
+- **Decision:** License the project under **GNU GPL v3.0 (`GPL-3.0-or-later`)** (`LICENSE` + Cargo workspace metadata), use the user's placeholder logo at `assets/Vessil.png` (and generated multi-size `ui-windows/VialNewUi.WinUi/Assets/Vessil.ico`), and ship `v0.1.0` on GitHub as a **Windows x64 portable ZIP only** (`Vessil-v0.1.0-win-x64-portable.zip` with `portable.txt` enabled).
+- **Why:** `GPL-3.0-or-later` is cleanly compatible with upstream `vial-kb/vial-gui` (`GPL-2.0-or-later`). The placeholder logo avoids reusing Vial's official branding. Portable ZIP requires no installer and keeps settings/logs in `.\data\`. Windows code signing is deferred to a later release.
 
 ## Open Decisions
 
-- **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**, and `core/vial-core/src/qmk_settings.rs` bundles upstream's `qmk_settings.json` schema. **Recommendation:** license this project as **GPL-2.0-or-later** for clean compatibility (switching to MIT/Apache-2.0 would require independently replacing upstream-derived tables).
-- **App icon, bundle ID & project rename:** `open` — App name **Vessil** is decided. Next: pick/finalize an original **Vessil** logo (do not reuse the official Vial logo), pick a bundle ID, and approve renaming files/UI/packaging.
-- **Windows code signing:** `open` — `package-windows.ps1` already supports Authenticode signing via `-SignCertThumbprint` (`signtool.exe`, SHA-256 timestamped). Choose a certificate provider (e.g., Azure Trusted Signing or EV/OV Authenticode) before public releases.
-- **Visual design / Figma tokens:** `open` — Starting with a clean Windows 11 Fluent layout matching the original Vial app; will align to a Figma file when provided.
+- **Final app icon & Figma design tokens:** `open` — Placeholder icon (`assets/Vessil.png`) is in use for `v0.1.0`; replace with final Figma artwork and align UI tokens when ready.
+- **Windows code signing:** `open` — `v0.1.0` ships unsigned with a SmartScreen note; `package-windows.ps1` already supports `-SignCertThumbprint` (`signtool.exe`, SHA-256 timestamped) once a certificate is configured.
+- **macOS AppKit UI:** `open` — Planned as Step 6 reusing `core/vial-core` and `core/vial-ffi` (`libvial_core.dylib`) on a Mac with Xcode.
