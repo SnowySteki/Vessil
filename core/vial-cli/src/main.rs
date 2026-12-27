@@ -95,6 +95,18 @@ fn cmd_inspect_device(idx_text: &str) -> Result<(), String> {
         )
     })?;
 
+    if device.is_bootloader {
+        return Err(
+            "This device is in Vial bootloader mode and cannot be inspected as a keyboard. Replug or flash firmware first."
+                .to_string(),
+        );
+    }
+    if !device.is_vial {
+        println!(
+            "Note: This device does not advertise a Vial serial number. If it is a VIA-only keyboard, open it in the Vessil desktop app using Sideload JSON."
+        );
+    }
+
     println!(
         "Opening [{}] {} ({:04X}:{:04X}) in read-only mode...",
         device.index, device.product, device.vid, device.pid

@@ -79,13 +79,12 @@ pub fn serialize_macro(actions: &[MacroAction], vial_protocol: u32) -> Result<Ve
                             "Macro text cannot contain NUL (0x00) bytes.".into(),
                         ));
                     }
-                    if is_v2 && byte == SS_QMK_PREFIX {
-                        return Err(VialError::Protocol(
-                            "Macro text cannot contain reserved control byte 0x01.".into(),
-                        ));
+                    if byte >= 0x7F {
+                        return Err(VialError::Protocol(format!(
+                            "Macro text supports printable 7-bit ASCII only (found byte 0x{byte:02X})."
+                        )));
                     }
-                    if !is_v2 && (byte == SS_TAP_CODE || byte == SS_DOWN_CODE || byte == SS_UP_CODE)
-                    {
+                    if byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r') {
                         return Err(VialError::Protocol(format!(
                             "Macro text cannot contain reserved control byte 0x{byte:02X}."
                         )));
@@ -169,6 +168,12 @@ fn encode_key_sequence(
                 return Err(VialError::Unsupported(format!(
                     "Extended keycode {} (0x{:04X}) requires Vial protocol v5 or newer (this keyboard reports v{vial_protocol}).",
                     kc.qmk_id, kc.code
+                )));
+            }
+            if kc.code >= 0xFF01 {
+                return Err(VialError::Protocol(format!(
+                    "Keycode 0x{:04X} cannot be encoded in Vial macro bytecode (conflicts with 0xFF00 zero-avoidance prefix).",
+                    kc.code
                 )));
             }
             // Match vial-qmk zero-avoidance rule: if low byte is 0, swap high byte into low byte with 0xFF tag.
@@ -578,22 +583,30 @@ pub fn optimize_recorded_events(
 ) -> Vec<MacroAction> {
     let keep_delays = include_delays && vial_protocol >= VIAL_PROTOCOL_ADVANCED_MACROS;
 
-    // 1. Remove KC_NO and duplicate key-repeat events.
+    // 1. Remove KC_NO and duplicate key-repeat events while preserving accumulated hold delay.
     let mut steps: Vec<RawStep> = Vec::new();
     let mut last_key_event: Option<(u16, bool)> = None;
+    let mut pending_delay: u32 = 0;
 
     for ev in events {
         if ev.keycode == 0 {
             continue;
         }
         if last_key_event == Some((ev.keycode, ev.is_down)) {
+            if keep_delays {
+                if let Some(raw_ms) = ev.delay_ms {
+                    pending_delay = pending_delay.saturating_add(raw_ms).min(MAX_MACRO_DELAY_MS);
+                }
+            }
             continue;
         }
         if keep_delays {
-            if let Some(raw_ms) = ev.delay_ms {
-                if raw_ms >= 10 {
-                    steps.push(RawStep::Delay(raw_ms.min(MAX_MACRO_DELAY_MS)));
-                }
+            let total_delay = pending_delay
+                .saturating_add(ev.delay_ms.unwrap_or(0))
+                .min(MAX_MACRO_DELAY_MS);
+            pending_delay = 0;
+            if total_delay >= 10 {
+                steps.push(RawStep::Delay(total_delay));
             }
         }
         steps.push(if ev.is_down {
@@ -899,7 +912,7 @@ mod tests {
                 MacroAction::Down {
                     keycodes: vec![decode_keycode_for_protocol(0x000B, 6)],
                 },
-                MacroAction::Delay { ms: 25 },
+                MacroAction::Delay { ms: 55 },
                 MacroAction::Up {
                     keycodes: vec![decode_keycode_for_protocol(0x000B, 6)],
                 },

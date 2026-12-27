@@ -1,5 +1,4 @@
 use std::ffi::CString;
-use std::time::Duration;
 
 use hidapi::{HidApi, HidDevice};
 use serde::{Deserialize, Serialize};
@@ -71,8 +70,9 @@ pub struct RealHidTransport {
 }
 
 impl RealHidTransport {
-    const READ_TIMEOUT_MS: i32 = 500;
-    const MAX_RETRIES: usize = 10;
+    const READ_TIMEOUT_MS: i32 = 1000;
+    const MAX_DRAIN_READS: usize = 4;
+    const MAX_WRITE_WAIT_READS: usize = 2;
 
     /// Opens a keyboard by its OS device path (from [`list_vial_devices`]).
     pub fn open_path(path: &str) -> Result<Self, VialError> {
@@ -84,38 +84,55 @@ impl RealHidTransport {
             .map_err(|e| VialError::Hid(format!("Could not open device: {e}")))?;
         Ok(Self { device })
     }
+
+    /// Discards any stale unread HID IN packets queued from an earlier slow response.
+    fn drain_stale_reports(&mut self) {
+        let mut drain_buf = [0u8; MSG_LEN + 1];
+        for _ in 0..Self::MAX_DRAIN_READS {
+            match self.device.read_timeout(&mut drain_buf, 0) {
+                Ok(n) if n > 0 => continue,
+                _ => break,
+            }
+        }
+    }
 }
 
 impl HidTransport for RealHidTransport {
     fn send_recv(&mut self, packet: &[u8; MSG_LEN]) -> Result<[u8; MSG_LEN], VialError> {
+        // Clear stale replies before sending so a late packet from a previous command cannot
+        // shift all future replies out of order.
+        self.drain_stale_reports();
+
         // On Windows (and hidapi in general), byte 0 is the report ID (0x00).
         let mut out_buf = [0u8; MSG_LEN + 1];
         out_buf[1..].copy_from_slice(packet);
 
+        let written = self
+            .device
+            .write(&out_buf)
+            .map_err(|e| VialError::Hid(format!("USB write failed: {e}")))?;
+        if written != MSG_LEN && written != MSG_LEN + 1 {
+            return Err(VialError::Hid(format!(
+                "Incomplete USB write: sent {written} bytes (expected {MSG_LEN} or {})",
+                MSG_LEN + 1
+            )));
+        }
+
+        // Wait for the reply without re-writing the command (re-writing non-idempotent commands
+        // like EEPROM saves or unlock polls can run them twice or desync replies).
         let mut read_buf = [0u8; MSG_LEN + 1];
-
-        for attempt in 0..Self::MAX_RETRIES {
-            if attempt > 0 {
-                std::thread::sleep(Duration::from_millis(200));
-            }
-
-            let written = match self.device.write(&out_buf) {
-                Ok(n) => n,
-                Err(_) => continue,
-            };
-            if written != MSG_LEN + 1 {
-                continue;
-            }
-
-            let read_len = match self
+        for _ in 0..Self::MAX_WRITE_WAIT_READS {
+            let read_len = self
                 .device
                 .read_timeout(&mut read_buf, Self::READ_TIMEOUT_MS)
-            {
-                Ok(n) => n,
-                Err(_) => continue,
-            };
+                .map_err(|e| VialError::Hid(format!("USB read failed: {e}")))?;
             if read_len == 0 {
                 continue;
+            }
+            if read_len < MSG_LEN {
+                return Err(VialError::Hid(format!(
+                    "Short USB read: received {read_len} bytes (expected at least {MSG_LEN})"
+                )));
             }
 
             let mut reply = [0u8; MSG_LEN];
@@ -123,14 +140,13 @@ impl HidTransport for RealHidTransport {
                 // Skip leading report ID byte if the OS returned it.
                 reply.copy_from_slice(&read_buf[1..MSG_LEN + 1]);
             } else {
-                let copy_len = read_len.min(MSG_LEN);
-                reply[..copy_len].copy_from_slice(&read_buf[..copy_len]);
+                reply.copy_from_slice(&read_buf[..MSG_LEN]);
             }
             return Ok(reply);
         }
 
         Err(VialError::Timeout {
-            attempts: Self::MAX_RETRIES,
+            attempts: Self::MAX_WRITE_WAIT_READS,
         })
     }
 }

@@ -4,17 +4,20 @@
 //! the destination (with retry on Windows file locks) so an existing backup is never corrupted.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::dynamic::{AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, TapDanceEntry};
+use crate::dynamic::{
+    is_bootloader_keycode, AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, TapDanceEntry,
+};
 use crate::error::VialError;
-use crate::keyboard::{KeyboardSnapshot, VialKeyboard};
+use crate::keyboard::{parse_uid_hex, KeyboardSnapshot, VialKeyboard};
 use crate::keycodes::parse_keycode_for_protocol;
 use crate::macros::{macros_to_vil_values, serialize_macros, vil_values_to_macros};
 use crate::protocol::MAX_VIL_FILE_BYTES;
@@ -45,9 +48,9 @@ pub struct VilBackup {
     #[serde(default)]
     pub settings: BTreeMap<String, u32>,
     #[serde(default)]
-    pub vial_protocol: Option<u32>,
+    pub vial_protocol: Option<i64>,
     #[serde(default)]
-    pub via_protocol: Option<u16>,
+    pub via_protocol: Option<i64>,
 }
 
 /// Summary returned after restoring a `.vil` backup onto a keyboard.
@@ -73,18 +76,14 @@ pub struct RestoreSummary {
     pub settings_updated: usize,
 }
 
-fn parse_uid_hex(uid_str: &str) -> Result<u64, VialError> {
-    let trimmed = uid_str
-        .strip_prefix("0x")
-        .or_else(|| uid_str.strip_prefix("0X"))
-        .unwrap_or(uid_str);
-    u64::from_str_radix(trimmed, 16)
+fn parse_backup_uid_hex(uid_str: &str) -> Result<u64, VialError> {
+    parse_uid_hex(uid_str)
         .map_err(|_| VialError::InvalidBackup(format!("Invalid keyboard UID: {uid_str}")))
 }
 
 /// Converts the current keyboard snapshot into a pretty-printed `.vil` JSON string.
 pub fn export_vil_to_string(snapshot: &KeyboardSnapshot) -> Result<String, VialError> {
-    let uid = parse_uid_hex(&snapshot.keyboard_uid)?;
+    let uid = parse_backup_uid_hex(&snapshot.keyboard_uid)?;
     let layout_options = snapshot.layout_options_value.map(i64::from).unwrap_or(-1);
 
     let layout: Vec<Vec<Vec<Value>>> = snapshot
@@ -150,8 +149,8 @@ pub fn export_vil_to_string(snapshot: &KeyboardSnapshot) -> Result<String, VialE
             .iter()
             .map(|(k, v)| (k.to_string(), *v))
             .collect(),
-        vial_protocol: Some(snapshot.vial_protocol),
-        via_protocol: Some(snapshot.via_protocol),
+        vial_protocol: Some(i64::from(snapshot.vial_protocol)),
+        via_protocol: Some(i64::from(snapshot.via_protocol)),
     };
 
     Ok(serde_json::to_string_pretty(&backup)?)
@@ -179,13 +178,33 @@ pub fn save_vil_file_atomic(snapshot: &KeyboardSnapshot, path: &Path) -> Result<
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_path = parent.join(format!(".{stem}.{}.{nanos}.tmp", std::process::id()));
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    // Write and flush the temp file completely before replacing the target file.
-    {
-        let mut file = File::create(&tmp_path)?;
+    // Create a unique sibling temp file exclusively so concurrent saves cannot overwrite each other.
+    let (mut file, tmp_path) = loop {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{stem}.{}.{nanos}.{seq}.tmp", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => break (f, candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    };
+
+    // Write and flush completely before replacing the target file; always remove temp file on error.
+    let write_res = (|| -> std::io::Result<()> {
         file.write_all(json_text.as_bytes())?;
         file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
 
     if let Err(err) = replace_file_atomic(&tmp_path, path) {
@@ -321,12 +340,15 @@ fn parse_vil_keycode_value(val: &Value, vial_protocol: u32) -> Result<Option<u16
 
 /// Applies a parsed `.vil` backup to an open keyboard session.
 ///
-/// Only sends write commands for values that actually differ from the current keyboard state.
+/// Validates **all** sections into an in-memory plan before sending a single write command,
+/// and only writes values that differ from the current keyboard state.
 pub fn apply_vil_backup<T: HidTransport>(
     kb: &mut VialKeyboard<T>,
     backup: &VilBackup,
     ignore_uid: bool,
 ) -> Result<RestoreSummary, VialError> {
+    kb.ensure_writable()?;
+
     let current_uid = kb.keyboard_uid_u64()?;
     if !ignore_uid && backup.uid != current_uid {
         return Err(VialError::InvalidBackup(format!(
@@ -335,14 +357,235 @@ pub fn apply_vil_backup<T: HidTransport>(
         )));
     }
 
-    let vial_protocol = kb.snapshot().vial_protocol;
+    let snap = kb.snapshot();
+    let kc_proto = snap.effective_keycode_protocol;
+    let macro_proto = snap.effective_macro_protocol;
+    let vial_protocol = snap.vial_protocol;
+    let is_sideloaded = snap.is_sideloaded;
+    let unlocked = snap.unlocked;
+
+    let mut skipped_out_of_bounds = 0usize;
+
+    // --- Phase 1: Parse and validate EVERY section before touching keyboard EEPROM ---
+
+    // 1. Layout options
+    let pending_layout_options = if backup.layout_options >= 0 && !snap.layout_options.is_empty() {
+        let next_opts = u32::try_from(backup.layout_options).map_err(|_| {
+            VialError::InvalidBackup(format!(
+                "layout_options value {} is out of 32-bit range",
+                backup.layout_options
+            ))
+        })?;
+        if snap.layout_options_value != Some(next_opts) {
+            Some(next_opts)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // 2. Keymap entries
+    let layers = snap.layers as usize;
+    let rows = snap.rows as usize;
+    let cols = snap.cols as usize;
+    let mut pending_keys: Vec<(u8, u8, u8, u16)> = Vec::new();
+    for (l, layer_rows) in backup.layout.iter().enumerate() {
+        if l >= layers {
+            skipped_out_of_bounds += layer_rows.iter().map(std::vec::Vec::len).sum::<usize>();
+            continue;
+        }
+        for (r, row_vals) in layer_rows.iter().enumerate() {
+            if r >= rows {
+                skipped_out_of_bounds += row_vals.len();
+                continue;
+            }
+            for (c, val) in row_vals.iter().enumerate() {
+                if c >= cols {
+                    skipped_out_of_bounds += 1;
+                    continue;
+                }
+                let Some(next_code) = parse_vil_keycode_value(val, kc_proto)? else {
+                    continue;
+                };
+                if snap.keymap[l][r][c].code != next_code {
+                    if !is_sideloaded && !unlocked && is_bootloader_keycode(next_code, kc_proto) {
+                        return Err(VialError::Protocol(format!(
+                            "Unlock the keyboard before restoring Bootloader keycode at layer {l} ({r},{c})."
+                        )));
+                    }
+                    pending_keys.push((l as u8, r as u8, c as u8, next_code));
+                }
+            }
+        }
+    }
+
+    // 3. Rotary encoder bindings ([CCW, CW])
+    let mut pending_encoders: Vec<(u8, u8, u8, u16)> = Vec::new();
+    for (l, layer_encoders) in backup.encoder_layout.iter().enumerate() {
+        if l >= layers {
+            skipped_out_of_bounds += layer_encoders.len();
+            continue;
+        }
+        let known_encoders = &snap.encoders[l];
+        for (enc_pos, pair) in layer_encoders.iter().enumerate() {
+            let Some(existing) = known_encoders.get(enc_pos) else {
+                skipped_out_of_bounds += 1;
+                continue;
+            };
+            if let Some(ccw_val) = pair.first() {
+                if let Some(next_ccw) = parse_vil_keycode_value(ccw_val, kc_proto)? {
+                    if existing.counter_clockwise.code != next_ccw {
+                        if !is_sideloaded && !unlocked && is_bootloader_keycode(next_ccw, kc_proto)
+                        {
+                            return Err(VialError::Protocol(format!(
+                                "Unlock the keyboard before restoring Bootloader keycode on encoder {} CCW (layer {l}).",
+                                existing.encoder_index
+                            )));
+                        }
+                        pending_encoders.push((l as u8, existing.encoder_index, 0, next_ccw));
+                    }
+                }
+            }
+            if let Some(cw_val) = pair.get(1) {
+                if let Some(next_cw) = parse_vil_keycode_value(cw_val, kc_proto)? {
+                    if existing.clockwise.code != next_cw {
+                        if !is_sideloaded && !unlocked && is_bootloader_keycode(next_cw, kc_proto) {
+                            return Err(VialError::Protocol(format!(
+                                "Unlock the keyboard before restoring Bootloader keycode on encoder {} CW (layer {l}).",
+                                existing.encoder_index
+                            )));
+                        }
+                        pending_encoders.push((l as u8, existing.encoder_index, 1, next_cw));
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Macros (validate parsing & memory fit up front; skip writing if locked)
+    let macro_count = usize::from(snap.macro_count);
+    let macro_memory = usize::from(snap.macro_memory);
+    let mut pending_macros: Option<(Vec<Vec<crate::macros::MacroAction>>, usize)> = None;
+    let mut macros_skipped_locked = false;
+    if !backup.macros.is_empty() && macro_count > 0 && macro_memory > 0 {
+        let parsed_macros = vil_values_to_macros(&backup.macros, macro_count, kc_proto)?;
+        let current_bytes = serialize_macros(&snap.macros, macro_count, macro_proto)?;
+        let next_bytes = serialize_macros(&parsed_macros, macro_count, macro_proto)?;
+        if next_bytes.len() > macro_memory {
+            return Err(VialError::InvalidBackup(format!(
+                "Macros in backup require {} bytes (keyboard limit is {macro_memory} bytes)",
+                next_bytes.len()
+            )));
+        }
+        if next_bytes != current_bytes {
+            let changed_slots = snap
+                .macros
+                .iter()
+                .zip(parsed_macros.iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            if unlocked {
+                pending_macros = Some((parsed_macros, changed_slots));
+            } else {
+                macros_skipped_locked = true;
+            }
+        }
+    }
+
+    // 5. Dynamic entries (Tap Dance, Combos, Key Overrides, Alt Repeat Key)
+    let td_count = usize::from(snap.tap_dance_count);
+    if backup.tap_dance.len() > td_count {
+        skipped_out_of_bounds += backup.tap_dance.len() - td_count;
+    }
+    let mut pending_td = Vec::new();
+    for (idx, val) in backup.tap_dance.iter().take(td_count).enumerate() {
+        let entry = TapDanceEntry::from_vil_value(val, vial_protocol)?;
+        if snap.tap_dance[idx] != entry {
+            if entry.has_bootloader(vial_protocol) && !unlocked {
+                return Err(VialError::Protocol(format!(
+                    "Unlock the keyboard before restoring Bootloader inside Tap Dance {idx}."
+                )));
+            }
+            pending_td.push((idx as u8, entry));
+        }
+    }
+
+    let combo_count = usize::from(snap.combo_count);
+    if backup.combo.len() > combo_count {
+        skipped_out_of_bounds += backup.combo.len() - combo_count;
+    }
+    let mut pending_combos = Vec::new();
+    for (idx, val) in backup.combo.iter().take(combo_count).enumerate() {
+        let entry = ComboEntry::from_vil_value(val, vial_protocol)?;
+        if snap.combos[idx] != entry {
+            if entry.has_bootloader(vial_protocol) && !unlocked {
+                return Err(VialError::Protocol(format!(
+                    "Unlock the keyboard before restoring Bootloader inside Combo {idx}."
+                )));
+            }
+            pending_combos.push((idx as u8, entry));
+        }
+    }
+
+    let ko_count = usize::from(snap.key_override_count);
+    if backup.key_override.len() > ko_count {
+        skipped_out_of_bounds += backup.key_override.len() - ko_count;
+    }
+    let mut pending_ko = Vec::new();
+    for (idx, val) in backup.key_override.iter().take(ko_count).enumerate() {
+        let entry = KeyOverrideEntry::from_vil_value(val, vial_protocol)?;
+        if snap.key_overrides[idx] != entry {
+            if entry.has_bootloader(vial_protocol) && !unlocked {
+                return Err(VialError::Protocol(format!(
+                    "Unlock the keyboard before restoring Bootloader inside Key Override {idx}."
+                )));
+            }
+            pending_ko.push((idx as u8, entry));
+        }
+    }
+
+    let arep_count = usize::from(snap.alt_repeat_key_count);
+    if backup.alt_repeat_key.len() > arep_count {
+        skipped_out_of_bounds += backup.alt_repeat_key.len() - arep_count;
+    }
+    let mut pending_arep = Vec::new();
+    for (idx, val) in backup.alt_repeat_key.iter().take(arep_count).enumerate() {
+        let entry = AltRepeatKeyEntry::from_vil_value(val, vial_protocol)?;
+        if snap.alt_repeat_keys[idx] != entry {
+            if entry.has_bootloader(vial_protocol) && !unlocked {
+                return Err(VialError::Protocol(format!(
+                    "Unlock the keyboard before restoring Bootloader inside Alt Repeat Key {idx}."
+                )));
+            }
+            pending_arep.push((idx as u8, entry));
+        }
+    }
+
+    // 6. Supported QMK Settings
+    let mut pending_settings = Vec::new();
+    for (k, &val) in &backup.settings {
+        let Ok(qsid) = k.parse::<u16>() else {
+            continue;
+        };
+        if !snap.supported_qmk_settings.contains(&qsid) {
+            continue;
+        }
+        if snap.qmk_settings.get(&qsid).copied() != Some(val) {
+            // Validate value fits field byte width before starting any writes.
+            crate::qmk_settings::encode_qsid_value(qsid, val)?;
+            pending_settings.push((qsid, val));
+        }
+    }
+
+    // --- Phase 2: All sections validated — apply changes ---
     let mut summary = RestoreSummary {
         keys_updated: 0,
         encoders_updated: 0,
         layout_options_updated: false,
-        skipped_out_of_bounds: 0,
+        skipped_out_of_bounds,
         macros_updated: 0,
-        macros_skipped_locked: false,
+        macros_skipped_locked,
         tap_dances_updated: 0,
         combos_updated: 0,
         key_overrides_updated: 0,
@@ -350,151 +593,41 @@ pub fn apply_vil_backup<T: HidTransport>(
         settings_updated: 0,
     };
 
-    // 1. Restore physical layout options when present
-    if backup.layout_options >= 0 && !kb.snapshot().layout_options.is_empty() {
-        let next_opts = backup.layout_options as u32;
-        if kb.snapshot().layout_options_value != Some(next_opts) {
-            kb.set_layout_options(next_opts)?;
-            summary.layout_options_updated = true;
-        }
+    if let Some(next_opts) = pending_layout_options {
+        kb.set_layout_options(next_opts)?;
+        summary.layout_options_updated = true;
     }
-
-    // 2. Restore changed keymap entries
-    let layers = kb.snapshot().layers as usize;
-    let rows = kb.snapshot().rows as usize;
-    let cols = kb.snapshot().cols as usize;
-
-    for (l, layer_rows) in backup.layout.iter().enumerate() {
-        if l >= layers {
-            summary.skipped_out_of_bounds +=
-                layer_rows.iter().map(std::vec::Vec::len).sum::<usize>();
-            continue;
-        }
-        for (r, row_vals) in layer_rows.iter().enumerate() {
-            if r >= rows {
-                summary.skipped_out_of_bounds += row_vals.len();
-                continue;
-            }
-            for (c, val) in row_vals.iter().enumerate() {
-                if c >= cols {
-                    summary.skipped_out_of_bounds += 1;
-                    continue;
-                }
-                let Some(next_code) = parse_vil_keycode_value(val, vial_protocol)? else {
-                    continue;
-                };
-                if kb.snapshot().keymap[l][r][c].code != next_code {
-                    kb.set_keycode(l as u8, r as u8, c as u8, next_code)?;
-                    summary.keys_updated += 1;
-                }
-            }
-        }
+    for (l, r, c, code) in pending_keys {
+        kb.set_keycode(l, r, c, code)?;
+        summary.keys_updated += 1;
     }
-
-    // 3. Restore changed rotary encoder bindings ([CCW, CW])
-    for (l, layer_encoders) in backup.encoder_layout.iter().enumerate() {
-        if l >= layers {
-            summary.skipped_out_of_bounds += layer_encoders.len();
-            continue;
-        }
-        let known_encoders = kb.snapshot().encoders[l].clone();
-        for (enc_pos, pair) in layer_encoders.iter().enumerate() {
-            let Some(existing) = known_encoders.get(enc_pos) else {
-                summary.skipped_out_of_bounds += 1;
-                continue;
-            };
-            if let Some(ccw_val) = pair.first() {
-                if let Some(next_ccw) = parse_vil_keycode_value(ccw_val, vial_protocol)? {
-                    if existing.counter_clockwise.code != next_ccw {
-                        kb.set_encoder(l as u8, existing.encoder_index, 0, next_ccw)?;
-                        summary.encoders_updated += 1;
-                    }
-                }
-            }
-            if let Some(cw_val) = pair.get(1) {
-                if let Some(next_cw) = parse_vil_keycode_value(cw_val, vial_protocol)? {
-                    if existing.clockwise.code != next_cw {
-                        kb.set_encoder(l as u8, existing.encoder_index, 1, next_cw)?;
-                        summary.encoders_updated += 1;
-                    }
-                }
-            }
-        }
+    for (l, enc_idx, dir, code) in pending_encoders {
+        kb.set_encoder(l, enc_idx, dir, code)?;
+        summary.encoders_updated += 1;
     }
-
-    // 4. Restore macros when present and supported (only when keyboard is unlocked)
-    let macro_count = usize::from(kb.snapshot().macro_count);
-    let macro_memory = usize::from(kb.snapshot().macro_memory);
-    if !backup.macros.is_empty() && macro_count > 0 && macro_memory > 0 {
-        let parsed_macros = vil_values_to_macros(&backup.macros, macro_count, vial_protocol)?;
-        let current_bytes = serialize_macros(&kb.snapshot().macros, macro_count, vial_protocol)?;
-        let next_bytes = serialize_macros(&parsed_macros, macro_count, vial_protocol)?;
-        if next_bytes != current_bytes {
-            let changed_slots = kb
-                .snapshot()
-                .macros
-                .iter()
-                .zip(parsed_macros.iter())
-                .filter(|(a, b)| a != b)
-                .count();
-            if kb.snapshot().unlocked {
-                kb.set_macros(parsed_macros)?;
-                summary.macros_updated = changed_slots;
-            } else {
-                summary.macros_skipped_locked = true;
-            }
-        }
+    if let Some((parsed_macros, changed_slots)) = pending_macros {
+        kb.set_macros(parsed_macros)?;
+        summary.macros_updated = changed_slots;
     }
-
-    // 5. Restore dynamic entries (Tap Dance, Combos, Key Overrides, Alt Repeat Key)
-    let td_count = usize::from(kb.snapshot().tap_dance_count);
-    for (idx, val) in backup.tap_dance.iter().take(td_count).enumerate() {
-        let entry = TapDanceEntry::from_vil_value(val, vial_protocol)?;
-        if kb.snapshot().tap_dance[idx] != entry {
-            kb.set_tap_dance(idx as u8, entry)?;
-            summary.tap_dances_updated += 1;
-        }
+    for (idx, entry) in pending_td {
+        kb.set_tap_dance(idx, entry)?;
+        summary.tap_dances_updated += 1;
     }
-
-    let combo_count = usize::from(kb.snapshot().combo_count);
-    for (idx, val) in backup.combo.iter().take(combo_count).enumerate() {
-        let entry = ComboEntry::from_vil_value(val, vial_protocol)?;
-        if kb.snapshot().combos[idx] != entry {
-            kb.set_combo(idx as u8, entry)?;
-            summary.combos_updated += 1;
-        }
+    for (idx, entry) in pending_combos {
+        kb.set_combo(idx, entry)?;
+        summary.combos_updated += 1;
     }
-
-    let ko_count = usize::from(kb.snapshot().key_override_count);
-    for (idx, val) in backup.key_override.iter().take(ko_count).enumerate() {
-        let entry = KeyOverrideEntry::from_vil_value(val, vial_protocol)?;
-        if kb.snapshot().key_overrides[idx] != entry {
-            kb.set_key_override(idx as u8, entry)?;
-            summary.key_overrides_updated += 1;
-        }
+    for (idx, entry) in pending_ko {
+        kb.set_key_override(idx, entry)?;
+        summary.key_overrides_updated += 1;
     }
-
-    let arep_count = usize::from(kb.snapshot().alt_repeat_key_count);
-    for (idx, val) in backup.alt_repeat_key.iter().take(arep_count).enumerate() {
-        let entry = AltRepeatKeyEntry::from_vil_value(val, vial_protocol)?;
-        if kb.snapshot().alt_repeat_keys[idx] != entry {
-            kb.set_alt_repeat_key(idx as u8, entry)?;
-            summary.alt_repeat_keys_updated += 1;
-        }
+    for (idx, entry) in pending_arep {
+        kb.set_alt_repeat_key(idx, entry)?;
+        summary.alt_repeat_keys_updated += 1;
     }
-
-    // 6. Restore supported QMK Settings
-    for (k, &val) in &backup.settings {
-        let Ok(qsid) = k.parse::<u16>() else {
-            continue;
-        };
-        if !kb.snapshot().supported_qmk_settings.contains(&qsid) {
-            continue;
-        }
-        if kb.snapshot().qmk_settings.get(&qsid).copied() != Some(val) {
-            kb.set_qmk_setting(qsid, val)?;
-            summary.settings_updated += 1;
-        }
+    for (qsid, val) in pending_settings {
+        kb.set_qmk_setting(qsid, val)?;
+        summary.settings_updated += 1;
     }
 
     Ok(summary)
@@ -696,5 +829,28 @@ mod tests {
         assert_eq!(fresh.snapshot().key_overrides[2], ko);
         assert_eq!(fresh.snapshot().alt_repeat_keys[2], arep);
         assert_eq!(fresh.snapshot().qmk_settings.get(&7).copied(), Some(235));
+    }
+
+    #[test]
+    fn accepts_upstream_negative_protocol_and_validates_before_writing() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        let raw = format!(
+            r#"{{
+                "version": 1,
+                "uid": {},
+                "vial_protocol": -1,
+                "via_protocol": 12,
+                "layout": [[["KC_Z"]]],
+                "tap_dance": [["KC_A", "KC_B", "KC_C", "KC_D", 200], ["BAD_ENTRY"]]
+            }}"#,
+            kb.keyboard_uid_u64().unwrap()
+        );
+        let parsed = parse_vil_str(&raw).expect("negative protocol must deserialize");
+        assert_eq!(parsed.vial_protocol, Some(-1));
+
+        let orig_key = kb.snapshot().keymap[0][0][0].qmk_id.clone();
+        assert!(apply_vil_backup(&mut kb, &parsed, false).is_err());
+        // Pre-write validation must prevent earlier keymap writes from running.
+        assert_eq!(kb.snapshot().keymap[0][0][0].qmk_id, orig_key);
     }
 }

@@ -168,15 +168,21 @@ pub fn qmk_rgblight_effects() -> Vec<LightingEffectInfo> {
 }
 
 pub fn vialrgb_effects_from_ids(ids: &[u16]) -> Vec<LightingEffectInfo> {
-    VIALRGB_EFFECT_DEFS
-        .iter()
-        .filter(|&&(id, _)| ids.contains(&id))
-        .map(|&(id, name)| LightingEffectInfo {
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let name = VIALRGB_EFFECT_DEFS
+            .iter()
+            .find(|&&(def_id, _)| def_id == id)
+            .map(|&(_, n)| n.to_string())
+            .unwrap_or_else(|| format!("Effect {id}"));
+        let uses_color = !matches!(id, 0 | 13..=25 | 29 | 30);
+        out.push(LightingEffectInfo {
             id,
-            name: name.to_string(),
-            uses_color: id != 0,
-        })
-        .collect()
+            name,
+            uses_color,
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -187,7 +193,11 @@ mod tests {
     fn effect_tables_filter_properly() {
         assert_eq!(qmk_rgblight_effects().len(), 37);
         let filtered = vialrgb_effects_from_ids(&[0, 2, 13, 999]);
-        assert_eq!(filtered.len(), 3);
+        assert_eq!(filtered.len(), 4);
         assert_eq!(filtered[1].name, "Solid Color");
+        assert!(filtered[1].uses_color);
+        assert!(!filtered[0].uses_color);
+        assert!(!filtered[2].uses_color);
+        assert_eq!(filtered[3].name, "Effect 999");
     }
 }

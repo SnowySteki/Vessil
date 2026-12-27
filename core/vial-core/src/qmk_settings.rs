@@ -2,6 +2,8 @@
 //!
 //! Matches `vial-kb/vial-gui`'s bundled `qmk_settings.json` (7 tabs, QSIDs 1..=27).
 
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::VialError;
@@ -128,17 +130,24 @@ struct SchemaRoot {
     tabs: Vec<QmkSettingsTab>,
 }
 
-/// Returns the full list of supported QMK Settings tabs and fields.
+/// Returns the full list of supported QMK Settings tabs and fields (parsed once and cached).
 pub fn qmk_settings_schema() -> Vec<QmkSettingsTab> {
-    let parsed: SchemaRoot =
-        serde_json::from_str(QMK_SETTINGS_JSON).expect("bundled qmk_settings.json must be valid");
-    parsed.tabs
+    schema_ref().to_vec()
+}
+
+fn schema_ref() -> &'static [QmkSettingsTab] {
+    static SCHEMA: OnceLock<Vec<QmkSettingsTab>> = OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        let parsed: SchemaRoot = serde_json::from_str(QMK_SETTINGS_JSON)
+            .expect("bundled qmk_settings.json must be valid");
+        parsed.tabs
+    })
 }
 
 /// Returns the byte width (`1`, `2`, or `4`) of a known QSID, or `None` if unsupported.
 pub fn qsid_width(qsid: u16) -> Option<usize> {
-    for tab in qmk_settings_schema() {
-        for field in tab.fields {
+    for tab in schema_ref() {
+        for field in &tab.fields {
             if field.qsid == qsid {
                 return Some(usize::from(field.width.max(1)));
             }
@@ -151,12 +160,22 @@ pub fn qsid_width(qsid: u16) -> Option<usize> {
 pub fn encode_qsid_value(qsid: u16, value: u32) -> Result<Vec<u8>, VialError> {
     let width = qsid_width(qsid)
         .ok_or_else(|| VialError::Unsupported(format!("Unsupported QMK setting ID {qsid}")))?;
-    let le = value.to_le_bytes();
-    if width > le.len() {
+    let max_for_width: u32 = match width {
+        1 => u32::from(u8::MAX),
+        2 => u32::from(u16::MAX),
+        4 => u32::MAX,
+        _ => {
+            return Err(VialError::Protocol(format!(
+                "Unsupported QMK setting width {width} for QSID {qsid}"
+            )));
+        }
+    };
+    if value > max_for_width {
         return Err(VialError::Protocol(format!(
-            "Unsupported QMK setting width {width} for QSID {qsid}"
+            "Value {value} exceeds maximum {max_for_width} for QMK setting {qsid} ({width}-byte field)"
         )));
     }
+    let le = value.to_le_bytes();
     Ok(le[..width].to_vec())
 }
 
@@ -195,5 +214,9 @@ mod tests {
         let magic = encode_qsid_value(21, 0x0080).unwrap();
         assert_eq!(magic.len(), 4);
         assert_eq!(decode_qsid_value(21, &magic).unwrap(), 0x0080);
+
+        // Out-of-range values for 1-byte and 2-byte fields must be rejected instead of truncated.
+        assert!(encode_qsid_value(1, 300).is_err());
+        assert!(encode_qsid_value(7, 70_000).is_err());
     }
 }

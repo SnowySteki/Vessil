@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::VialError;
-use crate::protocol::VIAL_PROTOCOL_KEYCODES_V6;
+use crate::protocol::{MAX_LAYERS, VIAL_PROTOCOL_KEYCODES_V6};
 
 /// Base keycode for Vial macro keys (`M0`, `M1`, ...) on Vial protocol v5 and earlier.
 pub const QK_MACRO_V5: u16 = 0x5F12;
@@ -11,6 +11,10 @@ pub const QK_MACRO_V6: u16 = 0x7700;
 pub const QK_TAP_DANCE: u16 = 0x5700;
 /// Highest valid macro index on Vial v5 so it does not overlap `QK_KB` (`0x5F80`).
 const MAX_MACRO_INDEX_V5: u16 = 0x5F7F - QK_MACRO_V5;
+/// Maximum modifier-wrapper nesting depth when parsing keycode strings (prevents stack overflow).
+const MAX_KEYCODE_NESTING: usize = 8;
+/// Maximum length of a single keycode expression string.
+const MAX_KEYCODE_EXPR_LEN: usize = 256;
 
 /// Human-readable representation of a 16-bit QMK/Vial keycode.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -18,6 +22,8 @@ pub struct KeycodeLabel {
     pub code: u16,
     pub qmk_id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac_label: Option<String>,
 }
 
 impl KeycodeLabel {
@@ -26,7 +32,13 @@ impl KeycodeLabel {
             code,
             qmk_id: qmk_id.into(),
             label: label.into(),
+            mac_label: None,
         }
+    }
+
+    fn with_mac_label(mut self, mac_label: Option<&str>) -> Self {
+        self.mac_label = mac_label.map(str::to_string);
+        self
     }
 }
 
@@ -1399,7 +1411,7 @@ const KEY_DEFS: &[KeyDef] = &[
         aliases: &["KC_GESC"],
     },
     KeyDef {
-        code: 0x7C17,
+        code: 0x7C1A,
         qmk_id: "SC_LSPO",
         label: "LSPO (",
         mac_label: None,
@@ -1407,7 +1419,7 @@ const KEY_DEFS: &[KeyDef] = &[
         aliases: &["KC_LSPO"],
     },
     KeyDef {
-        code: 0x7C18,
+        code: 0x7C1B,
         qmk_id: "SC_RSPC",
         label: "RSPC )",
         mac_label: None,
@@ -1439,61 +1451,300 @@ const KEY_DEFS: &[KeyDef] = &[
         aliases: &["QK_ALT_REPEAT_KEY"],
     },
     KeyDef {
-        code: 0x7012,
+        code: 0x7011,
         qmk_id: "NK_ON",
         label: "NKRO On",
         mac_label: None,
         category: "quantum",
-        aliases: &["KC_NKRO_ON", "MAGIC_NO_GUI"],
+        aliases: &["KC_NKRO_ON", "MAGIC_HOST_NKRO"],
     },
     KeyDef {
-        code: 0x7013,
+        code: 0x7012,
         qmk_id: "NK_OFF",
         label: "NKRO Off",
         mac_label: None,
         category: "quantum",
-        aliases: &[],
+        aliases: &["MAGIC_UNHOST_NKRO"],
     },
     KeyDef {
-        code: 0x7014,
+        code: 0x7013,
         qmk_id: "NK_TOGG",
         label: "NKRO",
         mac_label: None,
         category: "quantum",
-        aliases: &[],
+        aliases: &["MAGIC_TOGGLE_NKRO"],
     },
 ];
 
-/// Common modifier-key and modifier-tap presets shown in the Modifiers & Tap palette tab.
-const EXTRA_MOD_TAP_CODES: &[(u16, &str)] = &[
-    // One-Shot Modifiers
-    (0x5501, "OSM(MOD_LCTL)"),
-    (0x5502, "OSM(MOD_LSFT)"),
-    (0x5504, "OSM(MOD_LALT)"),
-    (0x5508, "OSM(MOD_LGUI)"),
-    (0x5511, "OSM(MOD_RCTL)"),
-    (0x5512, "OSM(MOD_RSFT)"),
-    (0x5514, "OSM(MOD_RALT)"),
-    (0x5518, "OSM(MOD_RGUI)"),
-    // Popular shortcuts
-    (0x0106, "LCTL(KC_C)"),
-    (0x0119, "LCTL(KC_V)"),
-    (0x011B, "LCTL(KC_X)"),
-    (0x011D, "LCTL(KC_Z)"),
-    (0x0104, "LCTL(KC_A)"),
-    (0x0116, "LCTL(KC_S)"),
-    (0x032B, "C_S(KC_TAB)"),
-    (0x074C, "MEH(KC_DEL)"),
-    // Mod-Tap examples
-    (0x212C, "LCTL_T(KC_SPC)"),
-    (0x222C, "LSFT_T(KC_SPC)"),
-    (0x242C, "LALT_T(KC_SPC)"),
-    (0x282C, "LGUI_T(KC_SPC)"),
-    (0x2129, "LCTL_T(KC_ESC)"),
-    (0x212B, "LCTL_T(KC_TAB)"),
-    (0x2228, "LSFT_T(KC_ENT)"),
-    (0x2F2C, "HYPR(KC_SPC)"),
+/// Vial v5 (`vial_protocol < 6`) mouse key definitions (replaced by `0x00CD..=0x00DF` in v6).
+const MOUSE_DEFS_V5: &[KeyDef] = &[
+    KeyDef {
+        code: 0x00F0,
+        qmk_id: "KC_MS_U",
+        label: "Mouse ↑",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_UP"],
+    },
+    KeyDef {
+        code: 0x00F1,
+        qmk_id: "KC_MS_D",
+        label: "Mouse ↓",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_DOWN"],
+    },
+    KeyDef {
+        code: 0x00F2,
+        qmk_id: "KC_MS_L",
+        label: "Mouse ←",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_LEFT"],
+    },
+    KeyDef {
+        code: 0x00F3,
+        qmk_id: "KC_MS_R",
+        label: "Mouse →",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_RIGHT"],
+    },
+    KeyDef {
+        code: 0x00F4,
+        qmk_id: "KC_BTN1",
+        label: "Btn 1",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN1"],
+    },
+    KeyDef {
+        code: 0x00F5,
+        qmk_id: "KC_BTN2",
+        label: "Btn 2",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN2"],
+    },
+    KeyDef {
+        code: 0x00F6,
+        qmk_id: "KC_BTN3",
+        label: "Btn 3",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN3"],
+    },
+    KeyDef {
+        code: 0x00F7,
+        qmk_id: "KC_BTN4",
+        label: "Btn 4",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN4"],
+    },
+    KeyDef {
+        code: 0x00F8,
+        qmk_id: "KC_BTN5",
+        label: "Btn 5",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN5"],
+    },
+    KeyDef {
+        code: 0x00F9,
+        qmk_id: "KC_WH_U",
+        label: "Wheel ↑",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_UP"],
+    },
+    KeyDef {
+        code: 0x00FA,
+        qmk_id: "KC_WH_D",
+        label: "Wheel ↓",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_DOWN"],
+    },
+    KeyDef {
+        code: 0x00FB,
+        qmk_id: "KC_WH_L",
+        label: "Wheel ←",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_LEFT"],
+    },
+    KeyDef {
+        code: 0x00FC,
+        qmk_id: "KC_WH_R",
+        label: "Wheel →",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_RIGHT"],
+    },
+    KeyDef {
+        code: 0x00FD,
+        qmk_id: "KC_ACL0",
+        label: "Mouse A0",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_ACCEL0"],
+    },
+    KeyDef {
+        code: 0x00FE,
+        qmk_id: "KC_ACL1",
+        label: "Mouse A1",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_ACCEL1"],
+    },
+    KeyDef {
+        code: 0x00FF,
+        qmk_id: "KC_ACL2",
+        label: "Mouse A2",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_ACCEL2"],
+    },
 ];
+
+/// Vial v5 (`vial_protocol < 6`) quantum/magic key definitions.
+const QUANTUM_DEFS_V5: &[KeyDef] = &[
+    KeyDef {
+        code: 0x5C00,
+        qmk_id: "QK_BOOT",
+        label: "Bootloader",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["RESET", "QK_BOOTLOADER"],
+    },
+    KeyDef {
+        code: 0x5CDF,
+        qmk_id: "EE_CLR",
+        label: "EE Clear",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["EEP_RST", "QK_CLEAR_EEPROM"],
+    },
+    KeyDef {
+        code: 0x5C16,
+        qmk_id: "QK_GESC",
+        label: "Grave Esc",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_GESC"],
+    },
+    KeyDef {
+        code: 0x5CD7,
+        qmk_id: "SC_LSPO",
+        label: "LSPO (",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_LSPO"],
+    },
+    KeyDef {
+        code: 0x5CD8,
+        qmk_id: "SC_RSPC",
+        label: "RSPC )",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_RSPC"],
+    },
+    KeyDef {
+        code: 0x5C09,
+        qmk_id: "NK_ON",
+        label: "NKRO On",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_NKRO_ON", "MAGIC_HOST_NKRO"],
+    },
+    KeyDef {
+        code: 0x5C12,
+        qmk_id: "NK_OFF",
+        label: "NKRO Off",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["MAGIC_UNHOST_NKRO"],
+    },
+    KeyDef {
+        code: 0x5C14,
+        qmk_id: "NK_TOGG",
+        label: "NKRO",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["MAGIC_TOGGLE_NKRO"],
+    },
+];
+
+/// Modifier masks shown as One-Shot Mod presets in the palette (encoded per v5/v6 base).
+const OSM_PRESET_MODS: &[u8] = &[0x01, 0x02, 0x04, 0x08, 0x11, 0x12, 0x14, 0x18];
+
+/// Common shortcut presets (identical in v5 and v6).
+const EXTRA_MOD_SHORTCUTS: &[u16] = &[
+    0x0106, // LCTL(KC_C)
+    0x0119, // LCTL(KC_V)
+    0x011B, // LCTL(KC_X)
+    0x011D, // LCTL(KC_Z)
+    0x0104, // LCTL(KC_A)
+    0x0116, // LCTL(KC_S)
+    0x032B, // C_S(KC_TAB)
+    0x074C, // MEH(KC_DEL)
+    0x0F2C, // HYPR(KC_SPC)
+];
+
+/// Common Mod-Tap presets as `(mod_mask, basic_keycode)` encoded per v5/v6 base.
+const EXTRA_MOD_TAP_PRESETS: &[(u8, u16)] = &[
+    (0x01, 0x002C), // LCTL_T(KC_SPC)
+    (0x02, 0x002C), // LSFT_T(KC_SPC)
+    (0x04, 0x002C), // LALT_T(KC_SPC)
+    (0x08, 0x002C), // LGUI_T(KC_SPC)
+    (0x01, 0x0029), // LCTL_T(KC_ESC)
+    (0x01, 0x002B), // LCTL_T(KC_TAB)
+    (0x02, 0x0028), // LSFT_T(KC_ENT)
+];
+
+fn is_v6_protocol(vial_protocol: u32) -> bool {
+    vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6
+}
+
+fn mod_tap_base(vial_protocol: u32) -> u16 {
+    if is_v6_protocol(vial_protocol) {
+        0x2000
+    } else {
+        0x6000
+    }
+}
+
+fn osm_base(vial_protocol: u32) -> u16 {
+    if is_v6_protocol(vial_protocol) {
+        0x52A0
+    } else {
+        0x5500
+    }
+}
+
+fn is_v6_only_mouse_code(code: u16) -> bool {
+    (0x00CD..=0x00DF).contains(&code)
+}
+
+fn lookup_static_def(code: u16, vial_protocol: u32) -> Option<&'static KeyDef> {
+    if !is_v6_protocol(vial_protocol) {
+        if let Some(def) = MOUSE_DEFS_V5.iter().find(|d| d.code == code) {
+            return Some(def);
+        }
+        if let Some(def) = QUANTUM_DEFS_V5.iter().find(|d| d.code == code) {
+            return Some(def);
+        }
+        // Hide v6-only quantum and mouse ranges when decoding v5 keyboards.
+        if is_v6_only_mouse_code(code) {
+            return None;
+        }
+        return KEY_DEFS
+            .iter()
+            .find(|d| d.code == code && d.category != "quantum");
+    }
+    KEY_DEFS.iter().find(|d| d.code == code)
+}
 
 /// Decodes a 16-bit QMK/Vial keycode using Vial protocol v6 rules.
 pub fn decode_keycode(code: u16) -> KeycodeLabel {
@@ -1502,95 +1753,152 @@ pub fn decode_keycode(code: u16) -> KeycodeLabel {
 
 /// Decodes a 16-bit QMK/Vial keycode using the connected keyboard's Vial protocol version.
 pub fn decode_keycode_for_protocol(code: u16, vial_protocol: u32) -> KeycodeLabel {
-    if vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6 && (QK_MACRO_V6..=0x77FF).contains(&code) {
+    let v6 = is_v6_protocol(vial_protocol);
+
+    if v6 && (QK_MACRO_V6..=0x77FF).contains(&code) {
         let idx = code - QK_MACRO_V6;
         let name = format!("M{idx}");
         return KeycodeLabel::new(code, name.clone(), name);
     }
-    if vial_protocol < VIAL_PROTOCOL_KEYCODES_V6 && (QK_MACRO_V5..=0x5F7F).contains(&code) {
+    if !v6 && (QK_MACRO_V5..=0x5F7F).contains(&code) {
         let idx = code - QK_MACRO_V5;
         let name = format!("M{idx}");
         return KeycodeLabel::new(code, name.clone(), name);
     }
 
-    if let Some(def) = KEY_DEFS.iter().find(|d| d.code == code) {
+    if let Some(def) = lookup_static_def(code, vial_protocol) {
         return KeycodeLabel::new(
             def.code,
             def.qmk_id,
             if def.code == 0x0000 { "" } else { def.label },
+        )
+        .with_mac_label(def.mac_label);
+    }
+
+    // Modified basic keys (0x0100..=0x1FFF): 5-bit mod mask + 8-bit basic keycode
+    if (0x0100..=0x1FFF).contains(&code) {
+        let mods = ((code >> 8) & 0x1F) as u8;
+        if (mods & 0x0F) == 0 {
+            let hex = format!("0x{code:04X}");
+            return KeycodeLabel::new(code, hex.clone(), hex);
+        }
+        let inner = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
+        let qmk_id = format_mod_wrapper(mods, &inner.qmk_id);
+        let label = format_mod_label(mods, &inner.label);
+        return KeycodeLabel::new(code, qmk_id, label);
+    }
+
+    // Mod-Tap: v6 uses 0x2000..=0x3FFF, v5 uses 0x6000..=0x7FFF.
+    let mt_range = if v6 { 0x2000..=0x3FFF } else { 0x6000..=0x7FFF };
+    if mt_range.contains(&code) {
+        let mods = ((code >> 8) & 0x1F) as u8;
+        if (mods & 0x0F) == 0 {
+            let hex = format!("0x{code:04X}");
+            return KeycodeLabel::new(code, hex.clone(), hex);
+        }
+        let inner = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
+        let (qmk_id, label) = format_mod_tap(mods, &inner.qmk_id, &inner.label);
+        return KeycodeLabel::new(code, qmk_id, label);
+    }
+
+    // Layer tap: LT(layer, basic_kc) (identical in v5 and v6)
+    if (0x4000..=0x4FFF).contains(&code) {
+        let layer = (code >> 8) & 0x0F;
+        let inner_info = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
+        return KeycodeLabel::new(
+            code,
+            format!("LT({layer}, {})", inner_info.qmk_id),
+            format!("LT{layer} {}", inner_info.label),
         );
     }
 
-    match code {
-        // Modified basic keys (0x0100..=0x1FFF): 5-bit mod mask + 8-bit basic keycode
-        0x0100..=0x1FFF => {
-            let mods = ((code >> 8) & 0x1F) as u8;
-            let inner = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
-            let qmk_id = format_mod_wrapper(mods, &inner.qmk_id);
-            let label = format_mod_label(mods, &inner.label);
-            KeycodeLabel::new(code, qmk_id, label)
+    // QMK tap dance range (0x5700..=0x57FF, identical in v5 and v6)
+    if (0x5700..=0x57FF).contains(&code) {
+        let idx = code - QK_TAP_DANCE;
+        let name = format!("TD({idx})");
+        return KeycodeLabel::new(code, name.clone(), name);
+    }
+
+    // Layer switching & One-Shot Modifiers (ranges differ between v5 and v6)
+    if v6 {
+        match code {
+            0x5200..=0x521F => {
+                let layer = code - 0x5200;
+                KeycodeLabel::new(code, format!("TO({layer})"), format!("TO({layer})"))
+            }
+            0x5220..=0x523F => {
+                let layer = code - 0x5220;
+                KeycodeLabel::new(code, format!("MO({layer})"), format!("MO({layer})"))
+            }
+            0x5240..=0x525F => {
+                let layer = code - 0x5240;
+                KeycodeLabel::new(code, format!("DF({layer})"), format!("DF({layer})"))
+            }
+            0x5260..=0x527F => {
+                let layer = code - 0x5260;
+                KeycodeLabel::new(code, format!("TG({layer})"), format!("TG({layer})"))
+            }
+            0x5280..=0x529F => {
+                let layer = code - 0x5280;
+                KeycodeLabel::new(code, format!("OSL({layer})"), format!("OSL({layer})"))
+            }
+            0x52A0..=0x52BF => {
+                let mods = (code & 0x1F) as u8;
+                let name = mod_const_name(mods);
+                KeycodeLabel::new(
+                    code,
+                    format!("OSM({name})"),
+                    format!("OSM {}", mod_short_label(mods)),
+                )
+            }
+            0x52C0..=0x52DF => {
+                let layer = code - 0x52C0;
+                KeycodeLabel::new(code, format!("TT({layer})"), format!("TT({layer})"))
+            }
+            _ => {
+                let hex = format!("0x{code:04X}");
+                KeycodeLabel::new(code, hex.clone(), hex)
+            }
         }
-        // Mod-Tap (0x2000..=0x3FFF): 5-bit mod mask + 8-bit basic keycode
-        0x2000..=0x3FFF => {
-            let mods = ((code >> 8) & 0x1F) as u8;
-            let inner = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
-            let (qmk_id, label) = format_mod_tap(mods, &inner.qmk_id, &inner.label);
-            KeycodeLabel::new(code, qmk_id, label)
-        }
-        // Layer tap: LT(layer, basic_kc)
-        0x4000..=0x4FFF => {
-            let layer = (code >> 8) & 0x0F;
-            let inner_info = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
-            KeycodeLabel::new(
-                code,
-                format!("LT({layer}, {})", inner_info.qmk_id),
-                format!("LT{layer} {}", inner_info.label),
-            )
-        }
-        // QMK layer-switching ranges
-        0x5200..=0x521F => {
-            let layer = code - 0x5200;
-            KeycodeLabel::new(code, format!("TO({layer})"), format!("TO({layer})"))
-        }
-        0x5220..=0x523F => {
-            let layer = code - 0x5220;
-            KeycodeLabel::new(code, format!("MO({layer})"), format!("MO({layer})"))
-        }
-        0x5240..=0x525F => {
-            let layer = code - 0x5240;
-            KeycodeLabel::new(code, format!("DF({layer})"), format!("DF({layer})"))
-        }
-        0x5260..=0x527F => {
-            let layer = code - 0x5260;
-            KeycodeLabel::new(code, format!("TG({layer})"), format!("TG({layer})"))
-        }
-        0x5280..=0x529F => {
-            let layer = code - 0x5280;
-            KeycodeLabel::new(code, format!("OSL({layer})"), format!("OSL({layer})"))
-        }
-        0x52C0..=0x52DF => {
-            let layer = code - 0x52C0;
-            KeycodeLabel::new(code, format!("TT({layer})"), format!("TT({layer})"))
-        }
-        // QMK tap dance range (0x5700..=0x57FF)
-        0x5700..=0x57FF => {
-            let idx = code - QK_TAP_DANCE;
-            let name = format!("TD({idx})");
-            KeycodeLabel::new(code, name.clone(), name)
-        }
-        // One-Shot Mods (0x5500..=0x551F)
-        0x5500..=0x551F => {
-            let mods = (code & 0x1F) as u8;
-            let name = mod_const_name(mods);
-            KeycodeLabel::new(
-                code,
-                format!("OSM({name})"),
-                format!("OSM {}", mod_short_label(mods)),
-            )
-        }
-        _ => {
-            let hex = format!("0x{code:04X}");
-            KeycodeLabel::new(code, hex.clone(), hex)
+    } else {
+        match code {
+            0x5000..=0x501F => {
+                let layer = code & 0x0F;
+                KeycodeLabel::new(code, format!("TO({layer})"), format!("TO({layer})"))
+            }
+            0x5100..=0x511F => {
+                let layer = code - 0x5100;
+                KeycodeLabel::new(code, format!("MO({layer})"), format!("MO({layer})"))
+            }
+            0x5200..=0x521F => {
+                let layer = code - 0x5200;
+                KeycodeLabel::new(code, format!("DF({layer})"), format!("DF({layer})"))
+            }
+            0x5300..=0x531F => {
+                let layer = code - 0x5300;
+                KeycodeLabel::new(code, format!("TG({layer})"), format!("TG({layer})"))
+            }
+            0x5400..=0x541F => {
+                let layer = code - 0x5400;
+                KeycodeLabel::new(code, format!("OSL({layer})"), format!("OSL({layer})"))
+            }
+            0x5500..=0x551F => {
+                let mods = (code & 0x1F) as u8;
+                let name = mod_const_name(mods);
+                KeycodeLabel::new(
+                    code,
+                    format!("OSM({name})"),
+                    format!("OSM {}", mod_short_label(mods)),
+                )
+            }
+            0x5800..=0x581F => {
+                let layer = code - 0x5800;
+                KeycodeLabel::new(code, format!("TT({layer})"), format!("TT({layer})"))
+            }
+            _ => {
+                let hex = format!("0x{code:04X}");
+                KeycodeLabel::new(code, hex.clone(), hex)
+            }
         }
     }
 }
@@ -1743,9 +2051,25 @@ pub fn parse_keycode(input: &str) -> Result<u16, VialError> {
 /// Parses a QMK/Vial keycode string (e.g. `KC_A`, `M0`, `LCTL(KC_C)`, `0x0004`)
 /// using the connected keyboard's Vial protocol version.
 pub fn parse_keycode_for_protocol(input: &str, vial_protocol: u32) -> Result<u16, VialError> {
+    parse_keycode_inner(input, vial_protocol, 0)
+}
+
+fn parse_keycode_inner(input: &str, vial_protocol: u32, depth: usize) -> Result<u16, VialError> {
+    if depth > MAX_KEYCODE_NESTING {
+        return Err(VialError::InvalidKeycode(format!(
+            "Keycode nesting exceeds maximum depth ({MAX_KEYCODE_NESTING})"
+        )));
+    }
+
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(VialError::InvalidKeycode("Keycode cannot be empty".into()));
+    }
+    if trimmed.len() > MAX_KEYCODE_EXPR_LEN {
+        return Err(VialError::InvalidKeycode(format!(
+            "Keycode expression is too long ({} chars, limit {MAX_KEYCODE_EXPR_LEN})",
+            trimmed.len()
+        )));
     }
 
     // Hex literal (e.g. 0x0004)
@@ -1768,7 +2092,7 @@ pub fn parse_keycode_for_protocol(input: &str, vial_protocol: u32) -> Result<u16
 
     // Vial macro keycodes: M0..M255 (aliases: MACRO0, QK_MACRO_0)
     if let Some(idx) = parse_macro_index_token(&upper) {
-        if vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6 {
+        if is_v6_protocol(vial_protocol) {
             if idx <= 255 {
                 return Ok(QK_MACRO_V6 + idx);
             }
@@ -1793,17 +2117,32 @@ pub fn parse_keycode_for_protocol(input: &str, vial_protocol: u32) -> Result<u16
         }
         let func = upper[..open_idx].trim();
         let inner = trimmed[open_idx + 1..trimmed.len() - 1].trim();
-        return parse_macro_keycode(func, inner);
+        return parse_macro_keycode(func, inner, vial_protocol, depth + 1);
     }
 
-    // Exact match against canonical names or aliases
-    for def in KEY_DEFS {
-        if def.qmk_id == upper || def.aliases.iter().any(|a| *a == upper) {
-            return Ok(def.code);
+    // Exact match against protocol-appropriate static definitions and aliases
+    if !is_v6_protocol(vial_protocol) {
+        for def in MOUSE_DEFS_V5.iter().chain(QUANTUM_DEFS_V5.iter()) {
+            if def.qmk_id == upper || def.aliases.iter().any(|a| *a == upper) {
+                return Ok(def.code);
+            }
+        }
+        for def in KEY_DEFS {
+            if def.category == "quantum" || is_v6_only_mouse_code(def.code) {
+                continue;
+            }
+            if def.qmk_id == upper || def.aliases.iter().any(|a| *a == upper) {
+                return Ok(def.code);
+            }
+        }
+    } else {
+        for def in KEY_DEFS {
+            if def.qmk_id == upper || def.aliases.iter().any(|a| *a == upper) {
+                return Ok(def.code);
+            }
         }
     }
 
-    // Allow shorthand like "NO", "TRNS" handled above, or plain keycode lookup without prefix
     Err(VialError::InvalidKeycode(format!(
         "Unknown keycode '{trimmed}'"
     )))
@@ -1843,14 +2182,25 @@ pub fn basic_keycode_printable_char(code: u16) -> Option<char> {
     }
 }
 
-fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
+fn parse_macro_keycode(
+    func: &str,
+    inner: &str,
+    vial_protocol: u32,
+    depth: usize,
+) -> Result<u16, VialError> {
+    let v6 = is_v6_protocol(vial_protocol);
     match func {
-        "MO" => parse_layer_key(0x5220, inner, "MO"),
-        "TO" => parse_layer_key(0x5200, inner, "TO"),
-        "DF" => parse_layer_key(0x5240, inner, "DF"),
-        "TG" => parse_layer_key(0x5260, inner, "TG"),
-        "OSL" => parse_layer_key(0x5280, inner, "OSL"),
-        "TT" => parse_layer_key(0x52C0, inner, "TT"),
+        "MO" => parse_layer_key(if v6 { 0x5220 } else { 0x5100 }, inner, "MO", 31),
+        "TO" => parse_layer_key(
+            if v6 { 0x5200 } else { 0x5010 },
+            inner,
+            "TO",
+            if v6 { 31 } else { 15 },
+        ),
+        "DF" => parse_layer_key(if v6 { 0x5240 } else { 0x5200 }, inner, "DF", 31),
+        "TG" => parse_layer_key(if v6 { 0x5260 } else { 0x5300 }, inner, "TG", 31),
+        "OSL" => parse_layer_key(if v6 { 0x5280 } else { 0x5400 }, inner, "OSL", 31),
+        "TT" => parse_layer_key(if v6 { 0x52C0 } else { 0x5800 }, inner, "TT", 31),
         "TD" => {
             let idx = parse_number_u8(inner, "TD index")?;
             Ok(QK_TAP_DANCE + u16::from(idx))
@@ -1863,7 +2213,7 @@ fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
                     "LT layer must be 0..=15, got {layer}"
                 )));
             }
-            let inner_code = parse_keycode(kc_str)?;
+            let inner_code = parse_keycode_inner(kc_str, vial_protocol, depth)?;
             if inner_code > 0x00FF {
                 return Err(VialError::InvalidKeycode(format!(
                     "LT inner keycode must be basic (0x0000..=0x00FF), got 0x{inner_code:04X}"
@@ -1871,38 +2221,41 @@ fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
             }
             Ok(0x4000 | (u16::from(layer) << 8) | inner_code)
         }
-        "LCTL" | "C" => apply_mod_mask(0x01, inner, func),
-        "LSFT" | "S" => apply_mod_mask(0x02, inner, func),
-        "LALT" | "A" | "LOPT" => apply_mod_mask(0x04, inner, func),
-        "LGUI" | "G" | "LCMD" | "LWIN" => apply_mod_mask(0x08, inner, func),
-        "RCTL" => apply_mod_mask(0x11, inner, func),
-        "RSFT" => apply_mod_mask(0x12, inner, func),
-        "RALT" | "ALGR" | "ROPT" => apply_mod_mask(0x14, inner, func),
-        "RGUI" | "RCMD" | "RWIN" => apply_mod_mask(0x18, inner, func),
-        "C_S" | "RCS" => apply_mod_mask(0x03, inner, func),
-        "LCA" => apply_mod_mask(0x05, inner, func),
-        "LSA" => apply_mod_mask(0x06, inner, func),
-        "SGUI" => apply_mod_mask(0x0A, inner, func),
-        "MEH" => apply_mod_mask(0x07, inner, func),
-        "HYPR" => apply_mod_mask(0x0F, inner, func),
-        "LCTL_T" | "CTL_T" => build_mod_tap(0x01, inner, func),
-        "LSFT_T" | "SFT_T" => build_mod_tap(0x02, inner, func),
-        "LALT_T" | "ALT_T" => build_mod_tap(0x04, inner, func),
-        "LGUI_T" | "GUI_T" | "CMD_T" | "WIN_T" => build_mod_tap(0x08, inner, func),
-        "RCTL_T" => build_mod_tap(0x11, inner, func),
-        "RSFT_T" => build_mod_tap(0x12, inner, func),
-        "RALT_T" => build_mod_tap(0x14, inner, func),
-        "RGUI_T" => build_mod_tap(0x18, inner, func),
-        "MEH_T" => build_mod_tap(0x07, inner, func),
-        "ALL_T" => build_mod_tap(0x0F, inner, func),
+        "LCTL" | "C" => apply_mod_mask(0x01, inner, func, vial_protocol, depth),
+        "LSFT" | "S" => apply_mod_mask(0x02, inner, func, vial_protocol, depth),
+        "LALT" | "A" | "LOPT" => apply_mod_mask(0x04, inner, func, vial_protocol, depth),
+        "LGUI" | "G" | "LCMD" | "LWIN" => apply_mod_mask(0x08, inner, func, vial_protocol, depth),
+        "RCTL" => apply_mod_mask(0x11, inner, func, vial_protocol, depth),
+        "RSFT" => apply_mod_mask(0x12, inner, func, vial_protocol, depth),
+        "RALT" | "ALGR" | "ROPT" => apply_mod_mask(0x14, inner, func, vial_protocol, depth),
+        "RGUI" | "RCMD" | "RWIN" => apply_mod_mask(0x18, inner, func, vial_protocol, depth),
+        "C_S" | "LCS" => apply_mod_mask(0x03, inner, func, vial_protocol, depth),
+        "RCS" => apply_mod_mask(0x13, inner, func, vial_protocol, depth),
+        "LCA" => apply_mod_mask(0x05, inner, func, vial_protocol, depth),
+        "LSA" => apply_mod_mask(0x06, inner, func, vial_protocol, depth),
+        "SGUI" => apply_mod_mask(0x0A, inner, func, vial_protocol, depth),
+        "MEH" => apply_mod_mask(0x07, inner, func, vial_protocol, depth),
+        "HYPR" => apply_mod_mask(0x0F, inner, func, vial_protocol, depth),
+        "LCTL_T" | "CTL_T" => build_mod_tap(0x01, inner, func, vial_protocol, depth),
+        "LSFT_T" | "SFT_T" => build_mod_tap(0x02, inner, func, vial_protocol, depth),
+        "LALT_T" | "ALT_T" => build_mod_tap(0x04, inner, func, vial_protocol, depth),
+        "LGUI_T" | "GUI_T" | "CMD_T" | "WIN_T" => {
+            build_mod_tap(0x08, inner, func, vial_protocol, depth)
+        }
+        "RCTL_T" => build_mod_tap(0x11, inner, func, vial_protocol, depth),
+        "RSFT_T" => build_mod_tap(0x12, inner, func, vial_protocol, depth),
+        "RALT_T" => build_mod_tap(0x14, inner, func, vial_protocol, depth),
+        "RGUI_T" => build_mod_tap(0x18, inner, func, vial_protocol, depth),
+        "MEH_T" => build_mod_tap(0x07, inner, func, vial_protocol, depth),
+        "ALL_T" => build_mod_tap(0x0F, inner, func, vial_protocol, depth),
         "MT" => {
             let (mask_str, kc_str) = split_two_args(inner, "MT")?;
             let mask = parse_mod_bits(mask_str)?;
-            build_mod_tap(mask, kc_str, "MT")
+            build_mod_tap(mask, kc_str, "MT", vial_protocol, depth)
         }
         "OSM" => {
             let mask = parse_mod_bits(inner)?;
-            Ok(0x5500 | u16::from(mask & 0x1F))
+            Ok(osm_base(vial_protocol) | u16::from(mask & 0x1F))
         }
         _ => Err(VialError::InvalidKeycode(format!(
             "Unsupported keycode macro '{func}(...)'"
@@ -1910,18 +2263,24 @@ fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
     }
 }
 
-fn parse_layer_key(base: u16, inner: &str, name: &str) -> Result<u16, VialError> {
+fn parse_layer_key(base: u16, inner: &str, name: &str, max_layer: u8) -> Result<u16, VialError> {
     let layer = parse_number_u8(inner, name)?;
-    if layer > 31 {
+    if layer > max_layer {
         return Err(VialError::InvalidKeycode(format!(
-            "{name} layer must be 0..=31, got {layer}"
+            "{name} layer must be 0..={max_layer}, got {layer}"
         )));
     }
     Ok(base + u16::from(layer))
 }
 
-fn apply_mod_mask(mod_bits: u8, inner: &str, func: &str) -> Result<u16, VialError> {
-    let inner_code = parse_keycode(inner)?;
+fn apply_mod_mask(
+    mod_bits: u8,
+    inner: &str,
+    func: &str,
+    vial_protocol: u32,
+    depth: usize,
+) -> Result<u16, VialError> {
+    let inner_code = parse_keycode_inner(inner, vial_protocol, depth)?;
     // Allow nesting modifier wrappers such as LCTL(LSFT(KC_C))
     if inner_code > 0x1FFF {
         return Err(VialError::InvalidKeycode(format!(
@@ -1934,14 +2293,20 @@ fn apply_mod_mask(mod_bits: u8, inner: &str, func: &str) -> Result<u16, VialErro
     Ok((u16::from(combined) << 8) | base_key)
 }
 
-fn build_mod_tap(mod_bits: u8, inner: &str, func: &str) -> Result<u16, VialError> {
-    let inner_code = parse_keycode(inner)?;
+fn build_mod_tap(
+    mod_bits: u8,
+    inner: &str,
+    func: &str,
+    vial_protocol: u32,
+    depth: usize,
+) -> Result<u16, VialError> {
+    let inner_code = parse_keycode_inner(inner, vial_protocol, depth)?;
     if inner_code > 0x00FF {
         return Err(VialError::InvalidKeycode(format!(
             "{func} inner keycode must be basic (0x0000..=0x00FF), got 0x{inner_code:04X}"
         )));
     }
-    Ok(0x2000 | (u16::from(mod_bits & 0x1F) << 8) | inner_code)
+    Ok(mod_tap_base(vial_protocol) | (u16::from(mod_bits & 0x1F) << 8) | inner_code)
 }
 
 fn split_two_args<'a>(inner: &'a str, name: &str) -> Result<(&'a str, &'a str), VialError> {
@@ -2007,7 +2372,8 @@ pub fn keycode_catalog_full(
     tap_dance_count: u8,
     vial_protocol: u32,
 ) -> Vec<KeycodeCategory> {
-    let layers = layer_count.clamp(1, 16);
+    let v6 = is_v6_protocol(vial_protocol);
+    let layers = layer_count.clamp(1, MAX_LAYERS as u8);
 
     let mut basic = Vec::new();
     let mut fn_numpad = Vec::new();
@@ -2016,6 +2382,9 @@ pub fn keycode_catalog_full(
     let mut quantum = Vec::new();
 
     for def in KEY_DEFS {
+        if !v6 && (def.category == "quantum" || is_v6_only_mouse_code(def.code)) {
+            continue;
+        }
         let entry = KeycodeEntry {
             code: def.code,
             qmk_id: def.qmk_id.to_string(),
@@ -2034,8 +2403,33 @@ pub fn keycode_catalog_full(
         }
     }
 
-    for &(code, _hint) in EXTRA_MOD_TAP_CODES {
-        let decoded = decode_keycode(code);
+    if !v6 {
+        for def in MOUSE_DEFS_V5 {
+            media_mouse.push(KeycodeEntry {
+                code: def.code,
+                qmk_id: def.qmk_id.to_string(),
+                label: def.label.to_string(),
+                mac_label: def.mac_label.map(str::to_string),
+                category: def.category.to_string(),
+                aliases: def.aliases.iter().map(|s| (*s).to_string()).collect(),
+            });
+        }
+        for def in QUANTUM_DEFS_V5 {
+            quantum.push(KeycodeEntry {
+                code: def.code,
+                qmk_id: def.qmk_id.to_string(),
+                label: def.label.to_string(),
+                mac_label: def.mac_label.map(str::to_string),
+                category: def.category.to_string(),
+                aliases: def.aliases.iter().map(|s| (*s).to_string()).collect(),
+            });
+        }
+    }
+
+    let osm_prefix = osm_base(vial_protocol);
+    for &mask in OSM_PRESET_MODS {
+        let code = osm_prefix | u16::from(mask & 0x1F);
+        let decoded = decode_keycode_for_protocol(code, vial_protocol);
         mods_tap.push(KeycodeEntry {
             code,
             qmk_id: decoded.qmk_id,
@@ -2046,18 +2440,55 @@ pub fn keycode_catalog_full(
         });
     }
 
-    // Dynamic layer-switching keys based on the connected keyboard's layer count.
+    for &code in EXTRA_MOD_SHORTCUTS {
+        let decoded = decode_keycode_for_protocol(code, vial_protocol);
+        mods_tap.push(KeycodeEntry {
+            code,
+            qmk_id: decoded.qmk_id,
+            label: decoded.label,
+            mac_label: None,
+            category: "mods_tap".to_string(),
+            aliases: Vec::new(),
+        });
+    }
+
+    let mt_prefix = mod_tap_base(vial_protocol);
+    for &(mask, kc) in EXTRA_MOD_TAP_PRESETS {
+        let code = mt_prefix | (u16::from(mask & 0x1F) << 8) | kc;
+        let decoded = decode_keycode_for_protocol(code, vial_protocol);
+        mods_tap.push(KeycodeEntry {
+            code,
+            qmk_id: decoded.qmk_id,
+            label: decoded.label,
+            mac_label: None,
+            category: "mods_tap".to_string(),
+            aliases: Vec::new(),
+        });
+    }
+
+    // Dynamic layer-switching keys based on the connected keyboard's layer count and protocol.
     let mut layer_entries = Vec::new();
-    let prefixes: &[(&str, u16)] = &[
-        ("MO", 0x5220),
-        ("TO", 0x5200),
-        ("TG", 0x5260),
-        ("DF", 0x5240),
-        ("OSL", 0x5280),
-        ("TT", 0x52C0),
-    ];
-    for &(prefix, base) in prefixes {
-        for layer in 0..layers {
+    let prefixes: &[(&str, u16, u8)] = if v6 {
+        &[
+            ("MO", 0x5220, layers),
+            ("TO", 0x5200, layers),
+            ("TG", 0x5260, layers),
+            ("DF", 0x5240, layers),
+            ("OSL", 0x5280, layers),
+            ("TT", 0x52C0, layers),
+        ]
+    } else {
+        &[
+            ("MO", 0x5100, layers),
+            ("TO", 0x5010, layers.min(16)),
+            ("TG", 0x5300, layers),
+            ("DF", 0x5200, layers),
+            ("OSL", 0x5400, layers),
+            ("TT", 0x5800, layers),
+        ]
+    };
+    for &(prefix, base, count) in prefixes {
+        for layer in 0..count {
             let code = base + u16::from(layer);
             layer_entries.push(KeycodeEntry {
                 code,
@@ -2160,14 +2591,21 @@ mod tests {
     fn decodes_basic_layer_and_fallback_keycodes() {
         assert_eq!(decode_keycode(0x0004).qmk_id, "KC_A");
         assert_eq!(decode_keycode(0x0001).label, "▽");
+        assert_eq!(decode_keycode(0x00E3).mac_label.as_deref(), Some("⌘ Cmd"));
         assert_eq!(decode_keycode(0x5221).qmk_id, "MO(1)");
         assert_eq!(decode_keycode(0x412C).qmk_id, "LT(1, KC_SPC)");
         assert_eq!(decode_keycode(0x0106).qmk_id, "LCTL(KC_C)");
         assert_eq!(decode_keycode(0x212C).qmk_id, "LCTL_T(KC_SPC)");
-        assert_eq!(decode_keycode(0x5502).qmk_id, "OSM(MOD_LSFT)");
+        assert_eq!(decode_keycode(0x52A2).qmk_id, "OSM(MOD_LSFT)");
+        assert_eq!(decode_keycode(0x7011).qmk_id, "NK_ON");
+        assert_eq!(decode_keycode(0x7012).qmk_id, "NK_OFF");
+        assert_eq!(decode_keycode(0x7013).qmk_id, "NK_TOGG");
+        assert_eq!(decode_keycode(0x7C1A).qmk_id, "SC_LSPO");
+        assert_eq!(decode_keycode(0x7C1B).qmk_id, "SC_RSPC");
         assert_eq!(decode_keycode(0x7C00).qmk_id, "QK_BOOT");
         assert_eq!(decode_keycode(0x00BE).qmk_id, "KC_BRID");
         assert_eq!(decode_keycode(0x00CD).qmk_id, "KC_MS_U");
+        assert_eq!(decode_keycode(0x1004).qmk_id, "0x1004");
         assert_eq!(decode_keycode(0x7E00).label, "0x7E00");
     }
 
@@ -2181,15 +2619,81 @@ mod tests {
         assert_eq!(parse_keycode("LT(1, KC_SPC)").unwrap(), 0x412C);
         assert_eq!(parse_keycode("LCTL(KC_C)").unwrap(), 0x0106);
         assert_eq!(parse_keycode("LCTL(LSFT(KC_C))").unwrap(), 0x0306);
+        assert_eq!(parse_keycode("RCS(KC_TAB)").unwrap(), 0x132B);
+        assert_eq!(parse_keycode("LCS(KC_TAB)").unwrap(), 0x032B);
         assert_eq!(parse_keycode("LCTL_T(KC_SPC)").unwrap(), 0x212C);
-        assert_eq!(parse_keycode("OSM(MOD_LSFT)").unwrap(), 0x5502);
+        assert_eq!(parse_keycode("OSM(MOD_LSFT)").unwrap(), 0x52A2);
+        assert_eq!(parse_keycode("NK_ON").unwrap(), 0x7011);
+        assert_eq!(parse_keycode("NK_OFF").unwrap(), 0x7012);
+        assert_eq!(parse_keycode("NK_TOGG").unwrap(), 0x7013);
+        assert_eq!(parse_keycode("SC_LSPO").unwrap(), 0x7C1A);
+        assert_eq!(parse_keycode("SC_RSPC").unwrap(), 0x7C1B);
         assert_eq!(parse_keycode("QK_BOOT").unwrap(), 0x7C00);
         assert_eq!(parse_keycode("RESET").unwrap(), 0x7C00);
         assert_eq!(parse_keycode("_______").unwrap(), 0x0001);
         assert_eq!(parse_keycode("XXXXXXX").unwrap(), 0x0000);
+        assert!(parse_keycode("MAGIC_NO_GUI").is_err());
         assert!(parse_keycode("KC_DOES_NOT_EXIST").is_err());
         assert!(parse_keycode("").is_err());
         assert!(parse_keycode("LT(20, KC_SPC)").is_err());
+        // Deeply nested modifiers must error instead of overflowing the stack.
+        let deep = format!("{}KC_A{}", "C(".repeat(64), ")".repeat(64));
+        assert!(parse_keycode(&deep).is_err());
+    }
+
+    #[test]
+    fn vial_v5_layer_quantum_mouse_and_mod_tap_keycodes() {
+        assert_eq!(decode_keycode_for_protocol(0x5011, 5).qmk_id, "TO(1)");
+        assert_eq!(decode_keycode_for_protocol(0x5101, 5).qmk_id, "MO(1)");
+        assert_eq!(decode_keycode_for_protocol(0x5200, 5).qmk_id, "DF(0)");
+        assert_eq!(decode_keycode_for_protocol(0x5302, 5).qmk_id, "TG(2)");
+        assert_eq!(decode_keycode_for_protocol(0x5401, 5).qmk_id, "OSL(1)");
+        assert_eq!(
+            decode_keycode_for_protocol(0x5502, 5).qmk_id,
+            "OSM(MOD_LSFT)"
+        );
+        assert_eq!(decode_keycode_for_protocol(0x5803, 5).qmk_id, "TT(3)");
+        assert_eq!(
+            decode_keycode_for_protocol(0x612C, 5).qmk_id,
+            "LCTL_T(KC_SPC)"
+        );
+        assert_eq!(decode_keycode_for_protocol(0x00F0, 5).qmk_id, "KC_MS_U");
+        assert_eq!(decode_keycode_for_protocol(0x5C00, 5).qmk_id, "QK_BOOT");
+        assert_eq!(decode_keycode_for_protocol(0x5CDF, 5).qmk_id, "EE_CLR");
+
+        assert_eq!(parse_keycode_for_protocol("MO(1)", 5).unwrap(), 0x5101);
+        assert_eq!(parse_keycode_for_protocol("TO(1)", 5).unwrap(), 0x5011);
+        assert_eq!(parse_keycode_for_protocol("DF(0)", 5).unwrap(), 0x5200);
+        assert_eq!(
+            parse_keycode_for_protocol("OSM(MOD_LSFT)", 5).unwrap(),
+            0x5502
+        );
+        assert_eq!(
+            parse_keycode_for_protocol("LCTL_T(KC_SPC)", 5).unwrap(),
+            0x612C
+        );
+        assert_eq!(parse_keycode_for_protocol("KC_MS_U", 5).unwrap(), 0x00F0);
+        assert_eq!(parse_keycode_for_protocol("RESET", 5).unwrap(), 0x5C00);
+        assert_eq!(parse_keycode_for_protocol("EEP_RST", 5).unwrap(), 0x5CDF);
+        assert_eq!(parse_keycode_for_protocol("NK_ON", 5).unwrap(), 0x5C09);
+        assert_eq!(parse_keycode_for_protocol("NK_OFF", 5).unwrap(), 0x5C12);
+        assert_eq!(parse_keycode_for_protocol("NK_TOGG", 5).unwrap(), 0x5C14);
+        assert_eq!(parse_keycode_for_protocol("SC_LSPO", 5).unwrap(), 0x5CD7);
+        assert_eq!(parse_keycode_for_protocol("SC_RSPC", 5).unwrap(), 0x5CD8);
+
+        let v5_cats = keycode_catalog_full(2, 4, 2, 5);
+        let mods = v5_cats.iter().find(|c| c.id == "mods_tap").unwrap();
+        assert!(mods.keycodes.iter().any(|k| k.code == 0x5502));
+        assert!(mods.keycodes.iter().any(|k| k.code == 0x612C));
+        let layers = v5_cats.iter().find(|c| c.id == "layers").unwrap();
+        assert!(layers
+            .keycodes
+            .iter()
+            .any(|k| k.qmk_id == "MO(1)" && k.code == 0x5101));
+        assert!(layers
+            .keycodes
+            .iter()
+            .any(|k| k.qmk_id == "TO(1)" && k.code == 0x5011));
     }
 
     #[test]

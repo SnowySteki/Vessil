@@ -404,17 +404,14 @@ impl KeyOverrideEntry {
         Ok(Self {
             trigger: decode_keycode_for_protocol(trigger, vial_protocol),
             replacement: decode_keycode_for_protocol(replacement, vial_protocol),
-            layers: obj.get("layers").and_then(Value::as_u64).unwrap_or(0) as u16,
-            trigger_mods: obj.get("trigger_mods").and_then(Value::as_u64).unwrap_or(0) as u8,
-            negative_mod_mask: obj
-                .get("negative_mod_mask")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u8,
-            suppressed_mods: obj
-                .get("suppressed_mods")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u8,
-            options: obj.get("options").and_then(Value::as_u64).unwrap_or(0) as u8,
+            layers: parse_vil_u16_field(obj.get("layers"), "layers")?,
+            trigger_mods: parse_vil_u8_field(obj.get("trigger_mods"), "trigger_mods")?,
+            negative_mod_mask: parse_vil_u8_field(
+                obj.get("negative_mod_mask"),
+                "negative_mod_mask",
+            )?,
+            suppressed_mods: parse_vil_u8_field(obj.get("suppressed_mods"), "suppressed_mods")?,
+            options: parse_vil_u8_field(obj.get("options"), "options")?,
         })
     }
 }
@@ -509,10 +506,34 @@ impl AltRepeatKeyEntry {
         Ok(Self {
             keycode: decode_keycode_for_protocol(keycode, vial_protocol),
             alt_keycode: decode_keycode_for_protocol(alt_keycode, vial_protocol),
-            allowed_mods: obj.get("allowed_mods").and_then(Value::as_u64).unwrap_or(0) as u8,
-            options: obj.get("options").and_then(Value::as_u64).unwrap_or(0) as u8,
+            allowed_mods: parse_vil_u8_field(obj.get("allowed_mods"), "allowed_mods")?,
+            options: parse_vil_u8_field(obj.get("options"), "options")?,
         })
     }
+}
+
+fn parse_vil_u8_field(val: Option<&Value>, field: &str) -> Result<u8, VialError> {
+    let Some(v) = val else {
+        return Ok(0);
+    };
+    let n = v.as_u64().ok_or_else(|| {
+        VialError::InvalidBackup(format!("{field} must be a non-negative integer"))
+    })?;
+    u8::try_from(n).map_err(|_| {
+        VialError::InvalidBackup(format!("{field} value {n} is out of range (0..=255)"))
+    })
+}
+
+fn parse_vil_u16_field(val: Option<&Value>, field: &str) -> Result<u16, VialError> {
+    let Some(v) = val else {
+        return Ok(0);
+    };
+    let n = v.as_u64().ok_or_else(|| {
+        VialError::InvalidBackup(format!("{field} must be a non-negative integer"))
+    })?;
+    u16::try_from(n).map_err(|_| {
+        VialError::InvalidBackup(format!("{field} value {n} is out of range (0..=65535)"))
+    })
 }
 
 fn parse_vil_kc(val: &Value, vial_protocol: u32) -> Result<u16, VialError> {

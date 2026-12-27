@@ -99,6 +99,29 @@ pub const VIA_LAYOUT_OPTIONS: u8 = 0x02;
 /// Sub-command for `CMD_VIA_GET_KEYBOARD_VALUE` to read live pressed switch matrix bits.
 pub const VIA_SWITCH_MATRIX_STATE: u8 = 0x03;
 
+/// Firmware reply byte indicating an unsupported/unhandled VIA command.
+pub const CMD_VIA_UNHANDLED: u8 = 0xFF;
+
+/// Verifies that a standard VIA reply (commands `0x01..=0x12`) echoed the expected command byte
+/// and was not rejected with `0xFF` (`id_unhandled`).
+///
+/// Do **not** call this on Vial `0xFE` sub-command replies — Vial replies begin at byte 0 with
+/// payload data and do not echo `0xFE`.
+pub fn check_via_reply(resp: &[u8; MSG_LEN], expected_cmd: u8) -> Result<(), VialError> {
+    if resp[0] == CMD_VIA_UNHANDLED {
+        return Err(VialError::Unsupported(format!(
+            "Keyboard does not support VIA command 0x{expected_cmd:02X}"
+        )));
+    }
+    if resp[0] != expected_cmd {
+        return Err(VialError::Protocol(format!(
+            "Unexpected VIA reply byte 0x{:02X} (expected 0x{expected_cmd:02X})",
+            resp[0]
+        )));
+    }
+    Ok(())
+}
+
 // --- Vial prefix and sub-command bytes ---
 pub const CMD_VIA_VIAL_PREFIX: u8 = 0xFE;
 pub const CMD_VIAL_GET_KEYBOARD_ID: u8 = 0x00;

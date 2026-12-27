@@ -149,16 +149,19 @@ pub fn parse_kle_keymap(rows: &[Value]) -> Result<Vec<KeyGeometry>, VialError> {
             )));
         };
 
+        let mut seen_key_in_row = false;
+        const MAX_KLE_KEYS: usize = 2048;
+
         for (item_idx, item) in items.iter().enumerate() {
             match item {
                 Value::Object(props) => {
-                    if item_idx != 0
+                    if seen_key_in_row
                         && (props.contains_key("r")
                             || props.contains_key("rx")
                             || props.contains_key("ry"))
                     {
                         return Err(VialError::InvalidLayout(
-                            "Rotation properties (r, rx, ry) may only appear on the first key of a row".to_string(),
+                            "Rotation properties (r, rx, ry) may only appear before the first key of a row".to_string(),
                         ));
                     }
 
@@ -211,6 +214,13 @@ pub fn parse_kle_keymap(rows: &[Value]) -> Result<Vec<KeyGeometry>, VialError> {
                     }
                 }
                 Value::String(label_text) => {
+                    seen_key_in_row = true;
+                    if result.len() >= MAX_KLE_KEYS {
+                        return Err(VialError::InvalidLayout(format!(
+                            "Layout exceeds safety cap of {MAX_KLE_KEYS} keys"
+                        )));
+                    }
+
                     let labels = reorder_labels(label_text, align);
                     let width2 = if current.width2 == 0.0 {
                         current.width
@@ -223,6 +233,32 @@ pub fn parse_kle_keymap(rows: &[Value]) -> Result<Vec<KeyGeometry>, VialError> {
                         current.height2
                     };
 
+                    if !current.x.is_finite()
+                        || !current.y.is_finite()
+                        || !current.width.is_finite()
+                        || !current.height.is_finite()
+                        || !current.x2.is_finite()
+                        || !current.y2.is_finite()
+                        || !width2.is_finite()
+                        || !height2.is_finite()
+                        || !current.rotation_angle.is_finite()
+                        || !current.rotation_x.is_finite()
+                        || !current.rotation_y.is_finite()
+                    {
+                        return Err(VialError::InvalidLayout(
+                            "Layout contains non-finite numeric coordinates".to_string(),
+                        ));
+                    }
+                    if current.width <= 0.0
+                        || current.height <= 0.0
+                        || width2 <= 0.0
+                        || height2 <= 0.0
+                    {
+                        return Err(VialError::InvalidLayout(
+                            "Key width and height must be positive".to_string(),
+                        ));
+                    }
+
                     let mut row = None;
                     let mut col = None;
                     let mut encoder_index = None;
@@ -232,13 +268,18 @@ pub fn parse_kle_keymap(rows: &[Value]) -> Result<Vec<KeyGeometry>, VialError> {
                     if labels[4].as_deref() == Some("e") {
                         if let Some(ref pair) = labels[0] {
                             let (idx, dir) = parse_pair_u8(pair, "encoder label")?;
+                            if dir > 1 {
+                                return Err(VialError::InvalidLayout(format!(
+                                    "Encoder direction must be 0 or 1, got {dir}"
+                                )));
+                            }
                             encoder_index = Some(idx);
                             encoder_dir = Some(dir);
                         }
                     } else if current.decal {
+                        // Decorative decals may contain freeform text with commas (e.g. "Rev 1, 2024").
                         if let Some(ref pair) = labels[0] {
-                            if pair.contains(',') {
-                                let (r, c) = parse_pair_u8(pair, "decal matrix label")?;
+                            if let Ok((r, c)) = parse_pair_u8(pair, "decal matrix label") {
                                 row = Some(r);
                                 col = Some(c);
                             }
@@ -252,9 +293,17 @@ pub fn parse_kle_keymap(rows: &[Value]) -> Result<Vec<KeyGeometry>, VialError> {
                     }
 
                     // Bottom-right corner (label slot 8) encodes "layout_index,option_index".
-                    let layout_option = match labels[8] {
-                        Some(ref opt_text) => Some(parse_pair_u8(opt_text, "layout option label")?),
-                        None => None,
+                    let layout_option = if current.decal {
+                        labels[8].as_deref().and_then(|opt_text| {
+                            parse_pair_u8(opt_text, "decal layout option").ok()
+                        })
+                    } else {
+                        match labels[8] {
+                            Some(ref opt_text) => {
+                                Some(parse_pair_u8(opt_text, "layout option label")?)
+                            }
+                            None => None,
+                        }
                     };
 
                     result.push(KeyGeometry {
@@ -368,5 +417,24 @@ mod tests {
             (keys[1].encoder_index, keys[1].encoder_dir),
             (Some(0), Some(1))
         );
+    }
+
+    #[test]
+    fn allows_comma_decals_and_multiple_leading_property_objects() {
+        let layout = json!([
+            [
+                { "c": "#cccccc" },
+                { "r": 10, "rx": 1, "ry": 1 },
+                "0,0",
+                { "d": true },
+                "Rev 1, 2024\n\n\nNote, Here"
+            ]
+        ]);
+        let keys = parse_kle_keymap(layout.as_array().expect("array")).expect("valid KLE");
+        assert_eq!(keys.len(), 2);
+        assert_eq!((keys[0].row, keys[0].col), (Some(0), Some(0)));
+        assert!(keys[1].is_decal);
+        assert_eq!((keys[1].row, keys[1].col), (None, None));
+        assert_eq!(keys[1].layout_option, None);
     }
 }
