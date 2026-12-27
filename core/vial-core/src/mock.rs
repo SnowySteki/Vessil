@@ -1,0 +1,208 @@
+use std::io::Cursor;
+
+use serde_json::json;
+
+use crate::error::VialError;
+use crate::protocol::{
+    CMD_VIAL_GET_DEFINITION, CMD_VIAL_GET_ENCODER, CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE,
+    CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIA_GET_KEYBOARD_VALUE, CMD_VIA_GET_LAYER_COUNT,
+    CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_VIAL_PREFIX, MSG_LEN,
+    VIA_LAYOUT_OPTIONS,
+};
+use crate::transport::HidTransport;
+
+/// Built-in virtual Vial keyboard for safe offline testing.
+///
+/// Serves a real LZMA-compressed Vial JSON definition over the exact same
+/// 32-byte raw HID packet format as a physical keyboard.
+pub struct MockVialKeyboard {
+    via_protocol: u16,
+    vial_protocol: u32,
+    keyboard_uid: u64,
+    rows: usize,
+    cols: usize,
+    layers: usize,
+    compressed_definition: Vec<u8>,
+    /// Keymap laid out as `[layer][row][col]` of 16-bit QMK keycodes.
+    keymap: Vec<Vec<Vec<u16>>>,
+    /// Encoder bindings laid out as `[layer]` -> `(clockwise, counter_clockwise)`.
+    encoders: Vec<(u16, u16)>,
+    layout_options: u32,
+    unlocked: bool,
+    unlock_keys: Vec<(u8, u8)>,
+}
+
+impl Default for MockVialKeyboard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockVialKeyboard {
+    pub fn new() -> Self {
+        let definition = json!({
+            "name": "Vial-NewUI Virtual 4x5",
+            "vendorId": "0xFEED",
+            "productId": "0x0001",
+            "matrix": { "rows": 4, "cols": 5 },
+            "layouts": {
+                "labels": ["Split Bottom Right"],
+                "keymap": [
+                    [
+                        "0,0", "0,1", "0,2", "0,3",
+                        "0,0\n\n\n\n\n\n\n\n\ne"
+                    ],
+                    [
+                        "1,0", "1,1", "1,2", "1,3",
+                        "0,1\n\n\n\n\n\n\n\n\ne"
+                    ],
+                    [
+                        "2,0", "2,1", "2,2", "2,3", "2,4"
+                    ],
+                    [
+                        "3,0",
+                        { "w": 2 },
+                        "3,1",
+                        "3,2\n\n\n0,0",
+                        "3,3\n\n\n0,1",
+                        "3,4\n\n\n0,1"
+                    ]
+                ]
+            }
+        });
+
+        let raw_json = serde_json::to_vec(&definition).expect("valid mock JSON");
+        let mut compressed_definition = Vec::new();
+        lzma_rs::lzma_compress(&mut Cursor::new(&raw_json), &mut compressed_definition)
+            .expect("LZMA compression of mock definition should succeed");
+
+        // Layer 0: realistic compact layout with basic keys + MO(1)
+        let layer0 = vec![
+            vec![0x0029, 0x001E, 0x001F, 0x0020, 0x0021], // Esc, 1, 2, 3, 4
+            vec![0x0014, 0x001A, 0x0008, 0x0015, 0x0017], // Q, W, E, R, T
+            vec![0x0004, 0x0016, 0x0007, 0x0009, 0x000A], // A, S, D, F, G
+            vec![0x00E0, 0x002C, 0x5221, 0x0028, 0x002A], // LCtrl, Space, MO(1), Enter, Bksp
+        ];
+
+        // Layer 1: function & arrow keys
+        let layer1 = vec![
+            vec![0x003A, 0x003B, 0x003C, 0x003D, 0x003E], // F1..F5
+            vec![0x0001, 0x0052, 0x0001, 0x0001, 0x0001], // TRNS, Up...
+            vec![0x0050, 0x0051, 0x004F, 0x0001, 0x0001], // Left, Down, Right...
+            vec![0x0001, 0x0001, 0x0001, 0x0001, 0x004C], // ..., Del
+        ];
+
+        Self {
+            via_protocol: 9,
+            vial_protocol: 6,
+            keyboard_uid: 0x0001_0203_0405_0607,
+            rows: 4,
+            cols: 5,
+            layers: 2,
+            compressed_definition,
+            keymap: vec![layer0, layer1],
+            encoders: vec![
+                (0x00A9, 0x00AA), // Layer 0: Vol+ / Vol-
+                (0x00AB, 0x00AC), // Layer 1: Next / Prev
+            ],
+            layout_options: 0,
+            unlocked: false,
+            unlock_keys: vec![(0, 0), (0, 1)],
+        }
+    }
+
+    fn flat_keymap_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.layers * self.rows * self.cols * 2);
+        for layer in &self.keymap {
+            for row in layer {
+                for &code in row {
+                    out.extend_from_slice(&code.to_be_bytes());
+                }
+            }
+        }
+        out
+    }
+}
+
+impl HidTransport for MockVialKeyboard {
+    fn send_recv(&mut self, packet: &[u8; MSG_LEN]) -> Result<[u8; MSG_LEN], VialError> {
+        let mut resp = [0u8; MSG_LEN];
+
+        match packet[0] {
+            CMD_VIA_GET_PROTOCOL_VERSION => {
+                resp[0] = CMD_VIA_GET_PROTOCOL_VERSION;
+                resp[1..3].copy_from_slice(&self.via_protocol.to_be_bytes());
+            }
+            CMD_VIA_GET_LAYER_COUNT => {
+                resp[0] = CMD_VIA_GET_LAYER_COUNT;
+                resp[1] = self.layers as u8;
+            }
+            CMD_VIA_GET_KEYBOARD_VALUE if packet[1] == VIA_LAYOUT_OPTIONS => {
+                resp[0] = CMD_VIA_GET_KEYBOARD_VALUE;
+                resp[1] = VIA_LAYOUT_OPTIONS;
+                resp[2..6].copy_from_slice(&self.layout_options.to_be_bytes());
+            }
+            CMD_VIA_KEYMAP_GET_BUFFER => {
+                let offset = u16::from_be_bytes([packet[1], packet[2]]) as usize;
+                let size = packet[3] as usize;
+                let flat = self.flat_keymap_bytes();
+                let end = offset.saturating_add(size).min(flat.len());
+                resp[0..4].copy_from_slice(&packet[0..4]);
+                if offset < flat.len() && end - offset <= MSG_LEN - 4 {
+                    resp[4..4 + (end - offset)].copy_from_slice(&flat[offset..end]);
+                }
+            }
+            CMD_VIA_VIAL_PREFIX => match packet[1] {
+                CMD_VIAL_GET_KEYBOARD_ID => {
+                    resp[0..4].copy_from_slice(&self.vial_protocol.to_le_bytes());
+                    resp[4..12].copy_from_slice(&self.keyboard_uid.to_le_bytes());
+                }
+                CMD_VIAL_GET_SIZE => {
+                    let size = self.compressed_definition.len() as u32;
+                    resp[0..4].copy_from_slice(&size.to_le_bytes());
+                }
+                CMD_VIAL_GET_DEFINITION => {
+                    let block =
+                        u32::from_le_bytes([packet[2], packet[3], packet[4], packet[5]]) as usize;
+                    let start = block.saturating_mul(MSG_LEN);
+                    if start < self.compressed_definition.len() {
+                        let end = (start + MSG_LEN).min(self.compressed_definition.len());
+                        resp[..end - start]
+                            .copy_from_slice(&self.compressed_definition[start..end]);
+                    }
+                }
+                CMD_VIAL_GET_ENCODER => {
+                    let layer = packet[2] as usize;
+                    let idx = packet[3] as usize;
+                    if idx == 0 {
+                        if let Some(&(cw, ccw)) = self.encoders.get(layer) {
+                            resp[0..2].copy_from_slice(&cw.to_be_bytes());
+                            resp[2..4].copy_from_slice(&ccw.to_be_bytes());
+                        }
+                    }
+                }
+                CMD_VIAL_GET_UNLOCK_STATUS => {
+                    resp.fill(0xFF);
+                    resp[0] = u8::from(self.unlocked);
+                    resp[1] = 0; // not currently unlocking
+                    for (slot, &(row, col)) in self.unlock_keys.iter().take(15).enumerate() {
+                        resp[2 + slot * 2] = row;
+                        resp[3 + slot * 2] = col;
+                    }
+                }
+                other => {
+                    return Err(VialError::Protocol(format!(
+                        "Mock keyboard received unsupported Vial sub-command 0x{other:02X}"
+                    )));
+                }
+            },
+            other => {
+                return Err(VialError::Protocol(format!(
+                    "Mock keyboard received unsupported VIA command 0x{other:02X}"
+                )));
+            }
+        }
+
+        Ok(resp)
+    }
+}
