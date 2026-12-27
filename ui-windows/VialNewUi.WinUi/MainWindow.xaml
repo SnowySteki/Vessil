@@ -370,6 +370,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <Border
@@ -401,6 +402,14 @@
                         BorderThickness="1">
                         <StackPanel x:Name="LayoutOptionsPanel" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
                     </Border>
+
+                    <TextBlock
+                        x:Name="KeyboardMetaText"
+                        Grid.Column="2"
+                        Text=""
+                        FontSize="10"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
 
                 <!-- Keyboard canvas card -->
@@ -462,96 +471,98 @@
                     <Grid RowSpacing="8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="0" ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="220" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <TextBlock
-                                    x:Name="SelectedKeyTitle"
-                                    Text="Click any key or rotary encoder above to select it."
-                                    FontSize="14"
-                                    FontWeight="SemiBold"
-                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                <TextBlock
-                                    x:Name="SelectedKeySubtitle"
-                                    Text=""
-                                    FontSize="12"
-                                    VerticalAlignment="Center"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-
-                            <Border
-                                Grid.Column="1"
-                                Background="Transparent"
-                                ToolTipService.ToolTip="Switch modifier and editing key labels between Windows and macOS.">
-                                <ToggleSwitch
-                                    x:Name="OsLabelsToggle"
-                                    MinWidth="88"
-                                    OffContent="Win"
-                                    OnContent="Mac"
-                                    IsOn="False"
-                                    VerticalAlignment="Center"
-                                    Toggled="OsLabelsToggle_Toggled" />
-                            </Border>
-
-                            <TextBox
-                                x:Name="PaletteSearchBox"
-                                Grid.Column="2"
-                                PlaceholderText="Search keycodes..."
-                                VerticalAlignment="Center"
-                                TextChanged="PaletteSearchBox_TextChanged" />
-
-                            <Button
-                                x:Name="AnyKeyButton"
-                                Grid.Column="3"
-                                Content="Any..."
-                                Padding="12,6"
-                                Click="AnyKeyButton_Click" />
-                        </Grid>
-
                         <Border
-                            Grid.Row="1"
+                            Grid.Row="0"
                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="0,0,0,1">
+                            BorderThickness="0,0,0,1"
+                            Padding="0,0,0,8">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel x:Name="CategoryButtonsPanel" Grid.Column="0" Orientation="Horizontal" Spacing="4" />
-                                <TextBlock
-                                    x:Name="KeyboardMetaText"
+
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="SelectedKeyTitle"
+                                        Text="Click any key or rotary encoder above to select it."
+                                        FontSize="14"
+                                        FontWeight="SemiBold"
+                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock
+                                        x:Name="SelectedKeySubtitle"
+                                        Text=""
+                                        FontSize="12"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+
+                                <Border
                                     Grid.Column="1"
-                                    Text=""
-                                    FontSize="10"
-                                    Margin="0,0,0,4"
+                                    Background="Transparent"
+                                    ToolTipService.ToolTip="Switch modifier and editing key labels between Windows and macOS.">
+                                    <ToggleSwitch
+                                        x:Name="OsLabelsToggle"
+                                        MinWidth="88"
+                                        OffContent="Win"
+                                        OnContent="Mac"
+                                        IsOn="False"
+                                        VerticalAlignment="Center"
+                                        Toggled="OsLabelsToggle_Toggled" />
+                                </Border>
+
+                                <TextBox
+                                    x:Name="PaletteSearchBox"
+                                    Grid.Column="2"
+                                    PlaceholderText="Search keycodes..."
                                     VerticalAlignment="Center"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    TextChanged="PaletteSearchBox_TextChanged" />
+
+                                <Button
+                                    x:Name="AnyKeyButton"
+                                    Grid.Column="3"
+                                    Content="Any..."
+                                    Padding="12,6"
+                                    Click="AnyKeyButton_Click" />
                             </Grid>
                         </Border>
 
-                        <ScrollViewer
-                            x:Name="PaletteScrollViewer"
-                            Grid.Row="2"
-                            HorizontalScrollBarVisibility="Disabled"
-                            VerticalScrollBarVisibility="Disabled"
-                            SizeChanged="PaletteScrollViewer_SizeChanged">
-                            <Grid
-                                x:Name="PaletteKeyGrid"
-                                ColumnSpacing="4"
-                                RowSpacing="4"
-                                HorizontalAlignment="Stretch"
-                                VerticalAlignment="Top" />
-                        </ScrollViewer>
+                        <Grid Grid.Row="1" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="168" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Windows 11-style vertical category sidebar -->
+                            <Border
+                                Grid.Column="0"
+                                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                BorderThickness="0,0,1,0"
+                                Padding="0,0,10,0">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="CategoryButtonsPanel" Orientation="Vertical" Spacing="2" />
+                                </ScrollViewer>
+                            </Border>
+
+                            <ScrollViewer
+                                x:Name="PaletteScrollViewer"
+                                Grid.Column="1"
+                                HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Disabled"
+                                SizeChanged="PaletteScrollViewer_SizeChanged">
+                                <Grid
+                                    x:Name="PaletteKeyGrid"
+                                    ColumnSpacing="4"
+                                    RowSpacing="4"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Top" />
+                            </ScrollViewer>
+                        </Grid>
                     </Grid>
                 </Border>
             </Grid>
