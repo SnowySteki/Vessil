@@ -73,9 +73,15 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Storing settings in browser/registry:* Violates portable-mode goals and adds platform-specific registry cleanup.
 - **Why:** Keeps Light/Dark switching instant and flicker-free, preserves user settings safely against Windows file locks or crashes, supports USB-stick portable installs with the same binary, and gives a repeatable release verification pipeline.
 
+## 2026-12-27 — App Name: Vessil
+
+- **Decision:** Use **Vessil** as the app name (subtitle: *for Vial & VIA keyboards*).
+- **Why:** Distinct from the upstream `vial-kb` project and official Vial branding, no keyboard app uses this exact spelling, and it nods to a glass vessel matching the app's translucent UI.
+- **Note:** Renaming window titles, packaging, bundle IDs, or project folders is pending explicit user approval.
+
 ## Open Decisions
 
 - **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**, and `core/vial-core/src/qmk_settings.rs` bundles upstream's `qmk_settings.json` schema. **Recommendation:** license this project as **GPL-2.0-or-later** for clean compatibility (switching to MIT/Apache-2.0 would require independently replacing upstream-derived tables).
-- **Final app name & bundle ID:** `open` — Web/GitHub check found `"Vial"` / `"vial-kb"` is the official upstream project (`vial-kb/vial-gui`, `vial-kb/vial-web`, `vial.rocks`). `"Vial-NewUI"` currently has no GitHub/app-store conflict, but it is a working codename that includes `"Vial"`. **Recommendation:** pick a distinct brand name before creating icons, bundle IDs, or public installers (e.g., `"Keycraft — for Vial keyboards"`).
+- **App icon, bundle ID & project rename:** `open` — App name **Vessil** is decided. Next: pick/finalize an original **Vessil** logo (do not reuse the official Vial logo), pick a bundle ID, and approve renaming files/UI/packaging.
 - **Windows code signing:** `open` — `package-windows.ps1` already supports Authenticode signing via `-SignCertThumbprint` (`signtool.exe`, SHA-256 timestamped). Choose a certificate provider (e.g., Azure Trusted Signing or EV/OV Authenticode) before public releases.
 - **Visual design / Figma tokens:** `open` — Starting with a clean Windows 11 Fluent layout matching the original Vial app; will align to a Figma file when provided.
