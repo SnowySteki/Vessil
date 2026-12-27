@@ -85,6 +85,17 @@
                                     BorderBrush="{ThemeResource TabActiveBorderBrush}"
                                     BorderThickness="1"
                                     Opacity="0" />
+                                <!-- Reserves SemiBold width so switching tabs never shifts the row horizontally -->
+                                <ContentPresenter
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    FontWeight="SemiBold"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"
+                                    AutomationProperties.AccessibilityView="Raw" />
                                 <ContentPresenter
                                     x:Name="ContentPresenter"
                                     Content="{TemplateBinding Content}"
@@ -166,6 +177,17 @@
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Background="{ThemeResource CategoryTabActiveBackgroundBrush}"
                                     Opacity="0" />
+                                <!-- Reserves SemiBold width so switching tabs never shifts the row horizontally -->
+                                <ContentPresenter
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    FontWeight="SemiBold"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"
+                                    AutomationProperties.AccessibilityView="Raw" />
                                 <ContentPresenter
                                     x:Name="ContentPresenter"
                                     Content="{TemplateBinding Content}"
