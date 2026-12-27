@@ -3,12 +3,16 @@ use std::io::Cursor;
 use serde_json::json;
 
 use crate::error::VialError;
+use crate::keycodes::decode_keycode_for_protocol;
+use crate::macros::{serialize_macros, MacroAction};
 use crate::protocol::{
     CMD_VIAL_GET_DEFINITION, CMD_VIAL_GET_ENCODER, CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE,
     CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIAL_LOCK, CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL,
     CMD_VIAL_UNLOCK_START, CMD_VIA_GET_KEYBOARD_VALUE, CMD_VIA_GET_LAYER_COUNT,
-    CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_SET_KEYBOARD_VALUE,
-    CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX, MSG_LEN, VIA_LAYOUT_OPTIONS, VIA_SWITCH_MATRIX_STATE,
+    CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_MACRO_GET_BUFFER,
+    CMD_VIA_MACRO_GET_BUFFER_SIZE, CMD_VIA_MACRO_GET_COUNT, CMD_VIA_MACRO_SET_BUFFER,
+    CMD_VIA_SET_KEYBOARD_VALUE, CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX, MSG_LEN,
+    VIA_LAYOUT_OPTIONS, VIA_SWITCH_MATRIX_STATE,
 };
 use crate::transport::HidTransport;
 
@@ -38,6 +42,12 @@ pub struct MockVialKeyboard {
     unlock_keys: Vec<(u8, u8)>,
     /// Simulated pressed keys for the Matrix Tester (`[row][col]`).
     pressed_matrix: Vec<Vec<bool>>,
+    /// Number of dynamic macro slots exposed by the virtual keyboard.
+    macro_count: u8,
+    /// Total virtual EEPROM bytes reserved for macros.
+    macro_memory: u16,
+    /// Raw NUL-separated macro buffer matching Vial firmware storage.
+    macro_buffer: Vec<u8>,
 }
 
 impl Default for MockVialKeyboard {
@@ -102,6 +112,50 @@ impl MockVialKeyboard {
 
         let rows = 4;
         let cols = 5;
+        let macro_count: u8 = 8;
+        let macro_memory: u16 = 512;
+
+        // Pre-populate M0 and M1 so the Macros tab shows realistic examples immediately.
+        let initial_macros = vec![
+            vec![
+                MacroAction::Text {
+                    text: "Hello from Vial-NewUI!".into(),
+                },
+                MacroAction::Tap {
+                    keycodes: vec![decode_keycode_for_protocol(0x0028, 6)], // KC_ENT
+                },
+            ],
+            vec![
+                MacroAction::Down {
+                    keycodes: vec![decode_keycode_for_protocol(0x00E0, 6)], // KC_LCTL
+                },
+                MacroAction::Tap {
+                    keycodes: vec![decode_keycode_for_protocol(0x0006, 6)], // KC_C
+                },
+                MacroAction::Up {
+                    keycodes: vec![decode_keycode_for_protocol(0x00E0, 6)], // KC_LCTL
+                },
+                MacroAction::Delay { ms: 50 },
+                MacroAction::Down {
+                    keycodes: vec![decode_keycode_for_protocol(0x00E0, 6)], // KC_LCTL
+                },
+                MacroAction::Tap {
+                    keycodes: vec![decode_keycode_for_protocol(0x0019, 6)], // KC_V
+                },
+                MacroAction::Up {
+                    keycodes: vec![decode_keycode_for_protocol(0x00E0, 6)], // KC_LCTL
+                },
+            ],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ];
+        let mut macro_buffer = serialize_macros(&initial_macros, usize::from(macro_count), 6)
+            .expect("valid mock macros");
+        macro_buffer.resize(usize::from(macro_memory), 0);
 
         Self {
             via_protocol: 9,
@@ -122,6 +176,9 @@ impl MockVialKeyboard {
             unlock_counter: 0,
             unlock_keys: vec![(0, 0), (0, 1)],
             pressed_matrix: vec![vec![false; cols]; rows],
+            macro_count,
+            macro_memory,
+            macro_buffer,
         }
     }
 
@@ -214,6 +271,35 @@ impl HidTransport for MockVialKeyboard {
                 if offset < flat.len() && end - offset <= MSG_LEN - 4 {
                     resp[4..4 + (end - offset)].copy_from_slice(&flat[offset..end]);
                 }
+            }
+            CMD_VIA_MACRO_GET_COUNT => {
+                resp[0] = CMD_VIA_MACRO_GET_COUNT;
+                resp[1] = self.macro_count;
+            }
+            CMD_VIA_MACRO_GET_BUFFER_SIZE => {
+                resp[0] = CMD_VIA_MACRO_GET_BUFFER_SIZE;
+                resp[1..3].copy_from_slice(&self.macro_memory.to_be_bytes());
+            }
+            CMD_VIA_MACRO_GET_BUFFER => {
+                let offset = u16::from_be_bytes([packet[1], packet[2]]) as usize;
+                let size = (packet[3] as usize).min(MSG_LEN - 4);
+                let end = offset.saturating_add(size).min(self.macro_buffer.len());
+                resp[0..4].copy_from_slice(&packet[0..4]);
+                if offset < self.macro_buffer.len() {
+                    let count = end - offset;
+                    resp[4..4 + count].copy_from_slice(&self.macro_buffer[offset..end]);
+                }
+            }
+            CMD_VIA_MACRO_SET_BUFFER => {
+                let offset = u16::from_be_bytes([packet[1], packet[2]]) as usize;
+                let size = (packet[3] as usize).min(MSG_LEN - 4);
+                // Mirror real Vial security: ignore macro writes while locked.
+                if self.unlocked && offset < self.macro_buffer.len() {
+                    let end = offset.saturating_add(size).min(self.macro_buffer.len());
+                    let count = end - offset;
+                    self.macro_buffer[offset..end].copy_from_slice(&packet[4..4 + count]);
+                }
+                resp.copy_from_slice(packet);
             }
             CMD_VIA_VIAL_PREFIX => match packet[1] {
                 CMD_VIAL_GET_KEYBOARD_ID => {

@@ -38,7 +38,14 @@ char* vial_session_poll_matrix_json(uint64_t session_id);
 char* vial_session_mock_set_matrix_key_json(uint64_t session_id, uint8_t row, uint8_t col, uint8_t pressed);
 
 char* vial_keycode_catalog_json(uint8_t layer_count);
+char* vial_keycode_catalog_for_keyboard_json(uint8_t layer_count, uint8_t macro_count, uint32_t vial_protocol);
 char* vial_parse_keycode_json(const char* expr);
+char* vial_parse_keycode_for_protocol_json(const char* expr, uint32_t vial_protocol);
+
+char* vial_session_measure_macros_json(uint64_t session_id, const char* macros_json);
+char* vial_session_set_macros_json(uint64_t session_id, const char* macros_json);
+char* vial_session_reload_macros_json(uint64_t session_id);
+char* vial_session_optimize_macro_events_json(uint64_t session_id, const char* events_json, uint8_t include_delays);
 
 char* vial_session_save_vil_json(uint64_t session_id, const char* file_path);
 char* vial_session_load_vil_json(uint64_t session_id, const char* file_path, uint8_t ignore_uid);

@@ -45,12 +45,34 @@ pub const MAX_LAYERS: usize = 32;
 /// Safety cap on `.vil` backup files (2 MiB).
 pub const MAX_VIL_FILE_BYTES: usize = 2 * 1024 * 1024;
 
+/// Safety cap on macro buffer size (VIA macro buffer offset is a 16-bit integer).
+pub const MAX_MACRO_BUFFER_BYTES: usize = u16::MAX as usize;
+
+/// Vial protocol thresholds used by macros and keycodes.
+pub const VIAL_PROTOCOL_ADVANCED_MACROS: u32 = 2;
+pub const VIAL_PROTOCOL_EXT_MACROS: u32 = 5;
+pub const VIAL_PROTOCOL_KEYCODES_V6: u32 = 6;
+
+/// QMK / Vial macro bytecode prefix and action opcodes.
+pub const SS_QMK_PREFIX: u8 = 0x01;
+pub const SS_TAP_CODE: u8 = 0x01;
+pub const SS_DOWN_CODE: u8 = 0x02;
+pub const SS_UP_CODE: u8 = 0x03;
+pub const SS_DELAY_CODE: u8 = 0x04;
+pub const VIAL_MACRO_EXT_TAP: u8 = 0x05;
+pub const VIAL_MACRO_EXT_DOWN: u8 = 0x06;
+pub const VIAL_MACRO_EXT_UP: u8 = 0x07;
+
 // --- Standard VIA command bytes ---
 pub const CMD_VIA_GET_PROTOCOL_VERSION: u8 = 0x01;
 pub const CMD_VIA_GET_KEYBOARD_VALUE: u8 = 0x02;
 pub const CMD_VIA_SET_KEYBOARD_VALUE: u8 = 0x03;
 pub const CMD_VIA_GET_KEYCODE: u8 = 0x04;
 pub const CMD_VIA_SET_KEYCODE: u8 = 0x05;
+pub const CMD_VIA_MACRO_GET_COUNT: u8 = 0x0C;
+pub const CMD_VIA_MACRO_GET_BUFFER_SIZE: u8 = 0x0D;
+pub const CMD_VIA_MACRO_GET_BUFFER: u8 = 0x0E;
+pub const CMD_VIA_MACRO_SET_BUFFER: u8 = 0x0F;
 pub const CMD_VIA_GET_LAYER_COUNT: u8 = 0x11;
 pub const CMD_VIA_KEYMAP_GET_BUFFER: u8 = 0x12;
 
@@ -150,6 +172,50 @@ pub fn parse_via_keymap_chunk(resp: &[u8; MSG_LEN], size: usize) -> Result<&[u8]
 pub fn build_via_set_keycode(layer: u8, row: u8, col: u8, keycode: u16) -> [u8; MSG_LEN] {
     let kc = keycode.to_be_bytes();
     packet_with(&[CMD_VIA_SET_KEYCODE, layer, row, col, kc[0], kc[1]])
+}
+
+pub fn build_via_macro_get_count() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_MACRO_GET_COUNT])
+}
+
+pub fn parse_via_macro_count(resp: &[u8; MSG_LEN]) -> u8 {
+    resp[1]
+}
+
+pub fn build_via_macro_get_buffer_size() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_MACRO_GET_BUFFER_SIZE])
+}
+
+/// VIA macro buffer size is returned as a big-endian 16-bit integer.
+pub fn parse_via_macro_buffer_size(resp: &[u8; MSG_LEN]) -> u16 {
+    u16::from_be_bytes([resp[1], resp[2]])
+}
+
+pub fn build_via_macro_get_buffer(offset: u16, size: u8) -> [u8; MSG_LEN] {
+    let off = offset.to_be_bytes();
+    packet_with(&[CMD_VIA_MACRO_GET_BUFFER, off[0], off[1], size])
+}
+
+pub fn parse_via_macro_chunk(resp: &[u8; MSG_LEN], size: usize) -> Result<&[u8], VialError> {
+    if size > BUFFER_FETCH_CHUNK || 4 + size > MSG_LEN {
+        return Err(VialError::Protocol(format!(
+            "Invalid macro chunk size requested: {size}"
+        )));
+    }
+    Ok(&resp[4..4 + size])
+}
+
+pub fn build_via_macro_set_buffer(offset: u16, chunk: &[u8]) -> Result<[u8; MSG_LEN], VialError> {
+    if chunk.len() > BUFFER_FETCH_CHUNK {
+        return Err(VialError::Protocol(format!(
+            "Invalid macro write chunk size: {} (max {BUFFER_FETCH_CHUNK})",
+            chunk.len()
+        )));
+    }
+    let off = offset.to_be_bytes();
+    let mut pkt = packet_with(&[CMD_VIA_MACRO_SET_BUFFER, off[0], off[1], chunk.len() as u8]);
+    pkt[4..4 + chunk.len()].copy_from_slice(chunk);
+    Ok(pkt)
 }
 
 pub fn build_vial_get_encoder(layer: u8, index: u8) -> [u8; MSG_LEN] {
@@ -451,5 +517,32 @@ mod tests {
         assert!(wide_rows[0][0]);
         assert!(wide_rows[0][9]);
         assert_eq!(wide_rows[0].iter().filter(|&&b| b).count(), 2);
+    }
+
+    #[test]
+    fn macro_packets_use_big_endian_offsets_and_bounds_checks() {
+        let count_pkt = build_via_macro_get_count();
+        assert_eq!(count_pkt[0], CMD_VIA_MACRO_GET_COUNT);
+        let mut count_resp = [0u8; MSG_LEN];
+        count_resp[1] = 16;
+        assert_eq!(parse_via_macro_count(&count_resp), 16);
+
+        let size_pkt = build_via_macro_get_buffer_size();
+        assert_eq!(size_pkt[0], CMD_VIA_MACRO_GET_BUFFER_SIZE);
+        let mut size_resp = [0u8; MSG_LEN];
+        size_resp[1..3].copy_from_slice(&0x03D6u16.to_be_bytes());
+        assert_eq!(parse_via_macro_buffer_size(&size_resp), 982);
+
+        let get_pkt = build_via_macro_get_buffer(0x012C, 28);
+        assert_eq!(&get_pkt[0..4], &[0x0E, 0x01, 0x2C, 28]);
+
+        let mut get_resp = [0u8; MSG_LEN];
+        get_resp[4..7].copy_from_slice(b"abc");
+        assert_eq!(parse_via_macro_chunk(&get_resp, 3).unwrap(), b"abc");
+        assert!(parse_via_macro_chunk(&get_resp, 29).is_err());
+
+        let set_pkt = build_via_macro_set_buffer(0x001C, b"hi!").expect("valid write chunk");
+        assert_eq!(&set_pkt[0..7], &[0x0F, 0x00, 0x1C, 3, b'h', b'i', b'!']);
+        assert!(build_via_macro_set_buffer(0, &[0u8; 29]).is_err());
     }
 }

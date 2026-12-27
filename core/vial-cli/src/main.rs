@@ -131,6 +131,10 @@ fn print_snapshot(snap: &KeyboardSnapshot) {
     );
     println!("Physical keys: {} slots parsed", snap.keys.len());
     println!(
+        "Macros:        {} slots ({} / {} bytes)",
+        snap.macro_count, snap.macro_used_bytes, snap.macro_memory
+    );
+    println!(
         "Security:      {} (unlock keys: {:?})",
         lock_state, snap.unlock_keys
     );

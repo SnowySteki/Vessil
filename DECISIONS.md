@@ -52,6 +52,14 @@ All big technical choices are recorded here in plain words with the date and rea
 - **Decision:** Add a toolbar **Read-Only Safety** toggle that defaults to **Off** on the Virtual Test Keyboard and **On** whenever a real USB keyboard is opened, blocking writes, unlocks, and `.vil` restores until explicitly turned off.
 - **Why:** Protects real keyboards from accidental clicks during daily inspection or testing while keeping virtual demos immediately interactive.
 
+## 2026-12-27 — Macros Engine & Safe In-Window Recording
+
+- **Decision:** Put all macro binary encoding/decoding (Vial v1 and v2, including zero-avoiding delays and little-endian 16-bit extended keycodes), EEPROM byte measuring, `.vil` conversion, and recorded-keystroke optimization in `core/vial-core/src/macros.rs`. Capture recorded keystrokes strictly inside the active app window using WinUI 3 `PreviewKeyDown`/`PreviewKeyUp` events (no global OS keyboard hooks).
+- **Other options considered:**
+  - *Global Windows `WH_KEYBOARD_LL` hook:* Captures keys even outside the app, but triggers security/antivirus friction, risks stuck hooks, and cannot be reused safely on macOS.
+  - *Encoding macros in C#:* Would duplicate firmware bytecode rules when building the future macOS AppKit UI.
+- **Why:** Keeps firmware byte logic shared and unit-tested in Rust while avoiding invasive OS-wide keyloggers.
+
 ## Open Decisions
 
 - **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**. We are writing this implementation cleanly from the public protocol structure, and we should confirm the exact license before publishing or distributing binaries.

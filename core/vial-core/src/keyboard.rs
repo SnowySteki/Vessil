@@ -4,19 +4,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::VialError;
-use crate::keycodes::{decode_keycode, KeycodeLabel};
+use crate::keycodes::{decode_keycode_for_protocol, KeycodeLabel};
 use crate::kle::{parse_kle_keymap, KeyGeometry};
+use crate::macros::{
+    deserialize_macros, measure_macros as measure_macro_list, normalize_macros_labels,
+    serialize_macros, MacroAction, MacroMeasureResult, MacroSaveResult,
+};
 use crate::protocol::{
     build_via_get_layer_count, build_via_get_layout_options, build_via_get_matrix_state,
-    build_via_get_protocol_version, build_via_keymap_get_buffer, build_via_set_keycode,
-    build_via_set_layout_options, build_vial_get_definition, build_vial_get_encoder,
-    build_vial_get_keyboard_id, build_vial_get_size, build_vial_get_unlock_status, build_vial_lock,
-    build_vial_set_encoder, build_vial_unlock_poll, build_vial_unlock_start,
-    parse_via_keymap_chunk, parse_via_layer_count, parse_via_layout_options,
-    parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder, parse_vial_keyboard_id,
-    parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status, UnlockPollResult,
-    BUFFER_FETCH_CHUNK, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES, MAX_KEYMAP_BYTES,
-    MAX_LAYERS, MAX_MATRIX_DIM, MSG_LEN,
+    build_via_get_protocol_version, build_via_keymap_get_buffer, build_via_macro_get_buffer,
+    build_via_macro_get_buffer_size, build_via_macro_get_count, build_via_macro_set_buffer,
+    build_via_set_keycode, build_via_set_layout_options, build_vial_get_definition,
+    build_vial_get_encoder, build_vial_get_keyboard_id, build_vial_get_size,
+    build_vial_get_unlock_status, build_vial_lock, build_vial_set_encoder, build_vial_unlock_poll,
+    build_vial_unlock_start, parse_via_keymap_chunk, parse_via_layer_count,
+    parse_via_layout_options, parse_via_macro_buffer_size, parse_via_macro_chunk,
+    parse_via_macro_count, parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder,
+    parse_vial_keyboard_id, parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status,
+    UnlockPollResult, BUFFER_FETCH_CHUNK, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES,
+    MAX_KEYMAP_BYTES, MAX_LAYERS, MAX_MACRO_BUFFER_BYTES, MAX_MATRIX_DIM, MSG_LEN,
 };
 use crate::transport::HidTransport;
 
@@ -58,6 +64,14 @@ pub struct KeyboardSnapshot {
     pub keymap: Vec<Vec<Vec<KeycodeLabel>>>,
     /// Encoder bindings indexed as `encoders[layer][encoder_index]`.
     pub encoders: Vec<Vec<EncoderBinding>>,
+    /// Number of dynamic macro slots reported by firmware (`0` if unsupported).
+    pub macro_count: u8,
+    /// Total EEPROM bytes reserved for macros (`0` if unsupported).
+    pub macro_memory: u16,
+    /// Total bytes currently used by all macros including NUL separators.
+    pub macro_used_bytes: usize,
+    /// Decoded macros indexed as `macros[slot_index]`.
+    pub macros: Vec<Vec<MacroAction>>,
 }
 
 /// Writer that refuses to grow past a fixed byte cap (guards against malformed compressed streams).
@@ -256,7 +270,7 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
             for col in 0..cols {
                 let byte_pos = (layer * rows * cols + row * cols + col) * 2;
                 let code = u16::from_be_bytes([raw_keymap[byte_pos], raw_keymap[byte_pos + 1]]);
-                row_keys.push(decode_keycode(code));
+                row_keys.push(decode_keycode_for_protocol(code, vial_protocol));
             }
             layer_rows.push(row_keys);
         }
@@ -272,8 +286,11 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
             let raw = parse_vial_encoder(&resp);
             layer_encoders.push(EncoderBinding {
                 encoder_index: enc_idx,
-                clockwise: decode_keycode(raw.clockwise),
-                counter_clockwise: decode_keycode(raw.counter_clockwise),
+                clockwise: decode_keycode_for_protocol(raw.clockwise, vial_protocol),
+                counter_clockwise: decode_keycode_for_protocol(
+                    raw.counter_clockwise,
+                    vial_protocol,
+                ),
             });
         }
         encoders.push(layer_encoders);
@@ -287,7 +304,10 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         None
     };
 
-    // 8. Read Vial security unlock status
+    // 8. Read macro metadata and macro buffer (stops early once all NUL terminators are read)
+    let macro_state = read_macros_from_transport(transport, vial_protocol)?;
+
+    // 9. Read Vial security unlock status
     let unlock_resp = transport.send_recv(&build_vial_get_unlock_status())?;
     let unlock = parse_vial_unlock_status(&unlock_resp);
 
@@ -308,6 +328,71 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         keys,
         keymap,
         encoders,
+        macro_count: macro_state.count,
+        macro_memory: macro_state.memory,
+        macro_used_bytes: macro_state.used_bytes,
+        macros: macro_state.macros,
+    })
+}
+
+struct MacroReadState {
+    count: u8,
+    memory: u16,
+    used_bytes: usize,
+    macros: Vec<Vec<MacroAction>>,
+}
+
+fn read_macros_from_transport<T: HidTransport>(
+    transport: &mut T,
+    vial_protocol: u32,
+) -> Result<MacroReadState, VialError> {
+    let count_resp = transport.send_recv(&build_via_macro_get_count())?;
+    let macro_count = parse_via_macro_count(&count_resp);
+
+    let size_resp = transport.send_recv(&build_via_macro_get_buffer_size())?;
+    let macro_memory = parse_via_macro_buffer_size(&size_resp);
+    if usize::from(macro_memory) > MAX_MACRO_BUFFER_BYTES {
+        return Err(VialError::Protocol(format!(
+            "Macro buffer size ({macro_memory} bytes) exceeds VIA 16-bit offset limit"
+        )));
+    }
+
+    if macro_count == 0 || macro_memory == 0 {
+        return Ok(MacroReadState {
+            count: macro_count,
+            memory: macro_memory,
+            used_bytes: 0,
+            macros: Vec::new(),
+        });
+    }
+
+    let total_mem = usize::from(macro_memory);
+    let mut raw_buf = Vec::with_capacity(total_mem.min(4096));
+    let mut offset = 0usize;
+    let mut nul_count = 0usize;
+
+    while offset < total_mem {
+        let chunk_len = (total_mem - offset).min(BUFFER_FETCH_CHUNK);
+        let resp =
+            transport.send_recv(&build_via_macro_get_buffer(offset as u16, chunk_len as u8))?;
+        let chunk = parse_via_macro_chunk(&resp, chunk_len)?;
+        nul_count += chunk.iter().filter(|&&b| b == 0x00).count();
+        raw_buf.extend_from_slice(chunk);
+        offset += chunk_len;
+
+        // Matching vial-gui: stop early once all macro slot terminators have been received.
+        if nul_count > usize::from(macro_count) {
+            break;
+        }
+    }
+
+    let (macros, used_bytes) =
+        deserialize_macros(&raw_buf, usize::from(macro_count), vial_protocol);
+    Ok(MacroReadState {
+        count: macro_count,
+        memory: macro_memory,
+        used_bytes,
+        macros,
     })
 }
 
@@ -376,7 +461,7 @@ impl<T: HidTransport> VialKeyboard<T> {
 
         self.transport
             .send_recv(&build_via_set_keycode(layer, row, col, keycode))?;
-        let label = decode_keycode(keycode);
+        let label = decode_keycode_for_protocol(keycode, self.snapshot.vial_protocol);
         self.snapshot.keymap[layer as usize][row as usize][col as usize] = label.clone();
         Ok(label)
     }
@@ -412,7 +497,7 @@ impl<T: HidTransport> VialKeyboard<T> {
 
         self.transport
             .send_recv(&build_vial_set_encoder(layer, encoder_index, dir, keycode))?;
-        let label = decode_keycode(keycode);
+        let label = decode_keycode_for_protocol(keycode, self.snapshot.vial_protocol);
         let binding = &mut self.snapshot.encoders[layer as usize][binding_pos];
         if dir == 0 {
             binding.counter_clockwise = label;
@@ -428,6 +513,78 @@ impl<T: HidTransport> VialKeyboard<T> {
             .send_recv(&build_via_set_layout_options(value))?;
         self.snapshot.layout_options_value = Some(value);
         Ok(value)
+    }
+
+    /// Measures how many bytes a draft macro list would consume on the connected keyboard.
+    pub fn measure_macros(
+        &self,
+        macros: &[Vec<MacroAction>],
+    ) -> Result<MacroMeasureResult, VialError> {
+        measure_macro_list(
+            macros,
+            usize::from(self.snapshot.macro_count),
+            usize::from(self.snapshot.macro_memory),
+            self.snapshot.vial_protocol,
+        )
+    }
+
+    /// Re-reads only the macro slots from the keyboard without re-downloading its definition.
+    pub fn reload_macros(&mut self) -> Result<MacroSaveResult, VialError> {
+        let state = read_macros_from_transport(&mut self.transport, self.snapshot.vial_protocol)?;
+        self.snapshot.macro_count = state.count;
+        self.snapshot.macro_memory = state.memory;
+        self.snapshot.macro_used_bytes = state.used_bytes;
+        self.snapshot.macros = state.macros.clone();
+        Ok(MacroSaveResult {
+            used_bytes: state.used_bytes,
+            total_bytes: usize::from(state.memory),
+            macros: state.macros,
+        })
+    }
+
+    /// Serializes and writes all macro slots to the keyboard (requires the keyboard to be unlocked).
+    pub fn set_macros(
+        &mut self,
+        macros: Vec<Vec<MacroAction>>,
+    ) -> Result<MacroSaveResult, VialError> {
+        if self.snapshot.macro_count == 0 || self.snapshot.macro_memory == 0 {
+            return Err(VialError::Unsupported(
+                "This keyboard does not report any macro storage.".into(),
+            ));
+        }
+        if !self.snapshot.unlocked {
+            return Err(VialError::Protocol(
+                "Keyboard must be unlocked before saving macros.".into(),
+            ));
+        }
+
+        let macro_count = usize::from(self.snapshot.macro_count);
+        let total_bytes = usize::from(self.snapshot.macro_memory);
+        let payload = serialize_macros(&macros, macro_count, self.snapshot.vial_protocol)?;
+        if payload.len() > total_bytes {
+            return Err(VialError::Protocol(format!(
+                "Macros require {} bytes, which exceeds this keyboard's limit of {total_bytes} bytes.",
+                payload.len()
+            )));
+        }
+
+        let mut offset = 0usize;
+        while offset < payload.len() {
+            let end = (offset + BUFFER_FETCH_CHUNK).min(payload.len());
+            let pkt = build_via_macro_set_buffer(offset as u16, &payload[offset..end])?;
+            self.transport.send_recv(&pkt)?;
+            offset = end;
+        }
+
+        let normalized = normalize_macros_labels(&macros, self.snapshot.vial_protocol);
+        self.snapshot.macro_used_bytes = payload.len();
+        self.snapshot.macros = normalized.clone();
+
+        Ok(MacroSaveResult {
+            used_bytes: payload.len(),
+            total_bytes,
+            macros: normalized,
+        })
     }
 
     /// Begins the Vial security unlock sequence and returns the first poll status.
@@ -605,6 +762,45 @@ mod tests {
         assert_eq!(snap.encoders[0].len(), 1);
         assert_eq!(snap.encoders[0][0].clockwise.qmk_id, "KC_VOLU");
         assert_eq!(snap.encoders[0][0].counter_clockwise.qmk_id, "KC_VOLD");
+        assert_eq!(snap.macro_count, 8);
+        assert_eq!(snap.macro_memory, 512);
+        assert_eq!(snap.macros.len(), 8);
+        assert!(!snap.macros[0].is_empty());
+        assert!(!snap.macros[1].is_empty());
+        assert!(snap.macros[2].is_empty());
+    }
+
+    #[test]
+    fn macros_require_unlock_and_persist_after_reload() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+
+        let mut draft = kb.snapshot().macros.clone();
+        draft[2] = vec![
+            MacroAction::Text {
+                text: "test!".into(),
+            },
+            MacroAction::Delay { ms: 250 },
+        ];
+
+        // Saving while locked must fail cleanly.
+        assert!(kb.set_macros(draft.clone()).is_err());
+
+        // Unlock virtual keyboard and save.
+        kb.unlock_start().expect("unlock start");
+        for _ in 0..20 {
+            if kb.unlock_poll().expect("unlock poll").unlocked {
+                break;
+            }
+        }
+        assert!(kb.snapshot().unlocked);
+
+        let measure = kb.measure_macros(&draft).expect("measure macros");
+        assert!(measure.fits);
+        let saved = kb.set_macros(draft.clone()).expect("save macros");
+        assert_eq!(saved.used_bytes, measure.used_bytes);
+
+        let reloaded = kb.reload_macros().expect("reload macros");
+        assert_eq!(reloaded.macros[2], draft[2]);
     }
 
     #[test]

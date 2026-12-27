@@ -87,7 +87,31 @@ public static class VialCoreClient
     private static extern IntPtr vial_keycode_catalog_json(byte layerCount);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_keycode_catalog_for_keyboard_json(
+        byte layerCount,
+        byte macroCount,
+        uint vialProtocol);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_parse_keycode_json(byte[] exprUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_parse_keycode_for_protocol_json(byte[] exprUtf8, uint vialProtocol);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_measure_macros_json(ulong sessionId, byte[] macrosJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_macros_json(ulong sessionId, byte[] macrosJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_reload_macros_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_optimize_macro_events_json(
+        ulong sessionId,
+        byte[] eventsJsonUtf8,
+        byte includeDelays);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_session_save_vil_json(ulong sessionId, byte[] filePathUtf8);
@@ -171,9 +195,53 @@ public static class VialCoreClient
     public static List<KeycodeCategoryDto> GetKeycodeCatalog(byte layerCount) =>
         UnwrapEnvelope<List<KeycodeCategoryDto>>(TakeAndFreeString(vial_keycode_catalog_json(layerCount)));
 
+    public static List<KeycodeCategoryDto> GetKeycodeCatalogForKeyboard(
+        byte layerCount,
+        byte macroCount,
+        uint vialProtocol) =>
+        UnwrapEnvelope<List<KeycodeCategoryDto>>(
+            TakeAndFreeString(vial_keycode_catalog_for_keyboard_json(layerCount, macroCount, vialProtocol)));
+
     public static KeycodeLabelDto ParseKeycode(string expression) =>
         UnwrapEnvelope<KeycodeLabelDto>(
             TakeAndFreeString(vial_parse_keycode_json(ToUtf8NullTerminated(expression ?? string.Empty))));
+
+    public static KeycodeLabelDto ParseKeycodeForProtocol(string expression, uint vialProtocol) =>
+        UnwrapEnvelope<KeycodeLabelDto>(
+            TakeAndFreeString(vial_parse_keycode_for_protocol_json(
+                ToUtf8NullTerminated(expression ?? string.Empty),
+                vialProtocol)));
+
+    public static MacroMeasureResultDto MeasureMacros(ulong sessionId, List<List<MacroActionDto>> macros)
+    {
+        string payload = JsonSerializer.Serialize(macros, JsonOptions);
+        return UnwrapEnvelope<MacroMeasureResultDto>(
+            TakeAndFreeString(vial_session_measure_macros_json(sessionId, ToUtf8NullTerminated(payload))));
+    }
+
+    public static MacroSaveResultDto SetMacros(ulong sessionId, List<List<MacroActionDto>> macros)
+    {
+        string payload = JsonSerializer.Serialize(macros, JsonOptions);
+        return UnwrapEnvelope<MacroSaveResultDto>(
+            TakeAndFreeString(vial_session_set_macros_json(sessionId, ToUtf8NullTerminated(payload))));
+    }
+
+    public static MacroSaveResultDto ReloadMacros(ulong sessionId) =>
+        UnwrapEnvelope<MacroSaveResultDto>(
+            TakeAndFreeString(vial_session_reload_macros_json(sessionId)));
+
+    public static List<MacroActionDto> OptimizeMacroEvents(
+        ulong sessionId,
+        List<RecordedKeyEventDto> events,
+        bool includeDelays)
+    {
+        string payload = JsonSerializer.Serialize(events, JsonOptions);
+        return UnwrapEnvelope<List<MacroActionDto>>(
+            TakeAndFreeString(vial_session_optimize_macro_events_json(
+                sessionId,
+                ToUtf8NullTerminated(payload),
+                includeDelays ? (byte)1 : (byte)0)));
+    }
 
     public static bool SaveVil(ulong sessionId, string filePath)
     {
@@ -313,6 +381,83 @@ public sealed class RestoreSummaryDto
 
     [JsonPropertyName("skipped_out_of_bounds")]
     public int SkippedOutOfBounds { get; set; }
+
+    [JsonPropertyName("macros_updated")]
+    public int MacrosUpdated { get; set; }
+
+    [JsonPropertyName("macros_skipped_locked")]
+    public bool MacrosSkippedLocked { get; set; }
+}
+
+public sealed class MacroActionDto
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "text";
+
+    [JsonPropertyName("text")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Text { get; set; }
+
+    [JsonPropertyName("keycodes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<KeycodeLabelDto>? Keycodes { get; set; }
+
+    [JsonPropertyName("ms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? Ms { get; set; }
+
+    public MacroActionDto Clone() => new()
+    {
+        Type = Type,
+        Text = Text,
+        Keycodes = Keycodes?.Select(k => new KeycodeLabelDto
+        {
+            Code = k.Code,
+            QmkId = k.QmkId,
+            Label = k.Label
+        }).ToList(),
+        Ms = Ms
+    };
+}
+
+public sealed class MacroMeasureResultDto
+{
+    [JsonPropertyName("used_bytes")]
+    public int UsedBytes { get; set; }
+
+    [JsonPropertyName("total_bytes")]
+    public int TotalBytes { get; set; }
+
+    [JsonPropertyName("fits")]
+    public bool Fits { get; set; }
+
+    [JsonPropertyName("per_macro_bytes")]
+    public List<int> PerMacroBytes { get; set; } = [];
+}
+
+public sealed class MacroSaveResultDto
+{
+    [JsonPropertyName("used_bytes")]
+    public int UsedBytes { get; set; }
+
+    [JsonPropertyName("total_bytes")]
+    public int TotalBytes { get; set; }
+
+    [JsonPropertyName("macros")]
+    public List<List<MacroActionDto>> Macros { get; set; } = [];
+}
+
+public sealed class RecordedKeyEventDto
+{
+    [JsonPropertyName("keycode")]
+    public ushort Keycode { get; set; }
+
+    [JsonPropertyName("is_down")]
+    public bool IsDown { get; set; }
+
+    [JsonPropertyName("delay_ms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? DelayMs { get; set; }
 }
 
 public sealed class LoadVilResultDto
@@ -505,4 +650,16 @@ public sealed class KeyboardSnapshotDto
 
     [JsonPropertyName("encoders")]
     public List<List<EncoderBindingDto>> Encoders { get; set; } = [];
+
+    [JsonPropertyName("macro_count")]
+    public byte MacroCount { get; set; }
+
+    [JsonPropertyName("macro_memory")]
+    public ushort MacroMemory { get; set; }
+
+    [JsonPropertyName("macro_used_bytes")]
+    public int MacroUsedBytes { get; set; }
+
+    [JsonPropertyName("macros")]
+    public List<List<MacroActionDto>> Macros { get; set; } = [];
 }

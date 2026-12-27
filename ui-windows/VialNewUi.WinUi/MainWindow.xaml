@@ -34,7 +34,7 @@
                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <TextBlock
-                        Text="Step 3 · v1 Core"
+                        Text="Step 4A · Macros"
                         FontSize="10"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Border>
@@ -446,6 +446,14 @@
                     </Grid>
                 </Border>
             </Grid>
+
+            <!-- Live Macros Editor view (Step 4A) -->
+            <controls:MacroEditorControl
+                x:Name="MacroEditor"
+                Visibility="Collapsed"
+                UnlockRequested="MacroEditor_UnlockRequested"
+                MacrosSaved="MacroEditor_MacrosSaved"
+                StatusMessage="MacroEditor_StatusMessage" />
 
             <!-- Live Matrix Tester view -->
             <Grid x:Name="MatrixTesterView" Visibility="Collapsed" RowSpacing="8">

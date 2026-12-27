@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         ConfigureInitialWindowBounds();
 
         MatrixCanvas.SetMatrixMode(true);
+        MacroEditor.SetKeyCaptureHost(RootGrid);
 
         _usbPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
         _usbPollTimer.Tick += UsbPollTimer_Tick;
@@ -144,6 +145,7 @@ public sealed partial class MainWindow : Window
         _usbPollTimer.Stop();
         _unlockPollTimer.Stop();
         _matrixPollTimer.Stop();
+        MacroEditor.StopRecordingIfActive();
         _usbPollTimer.Tick -= UsbPollTimer_Tick;
         _unlockPollTimer.Tick -= UnlockPollTimer_Tick;
         _matrixPollTimer.Tick -= MatrixPollTimer_Tick;
@@ -202,6 +204,7 @@ public sealed partial class MainWindow : Window
                     : "Load a .vil backup file and apply changed keys."));
 
         AnyKeyButton.IsEnabled = hasSession;
+        MacroEditor.SetReadOnly(readOnly);
         UpdateLockBadge();
     }
 
@@ -211,6 +214,7 @@ public sealed partial class MainWindow : Window
         {
             LockActionButton.Content = "—";
             MatrixLockedBanner.Visibility = Visibility.Collapsed;
+            MacroEditor.SetUnlocked(false);
             return;
         }
 
@@ -218,16 +222,19 @@ public sealed partial class MainWindow : Window
         {
             LockActionButton.Content = "Unlocked · Lock";
             MatrixLockedBanner.Visibility = Visibility.Collapsed;
+            MacroEditor.SetUnlocked(true);
         }
         else if (_isUnlocking || _currentSnapshot.UnlockInProgress)
         {
             LockActionButton.Content = "Unlocking…";
             MatrixLockedBanner.Visibility = Visibility.Visible;
+            MacroEditor.SetUnlocked(false);
         }
         else
         {
             LockActionButton.Content = "Locked · Unlock";
             MatrixLockedBanner.Visibility = Visibility.Visible;
+            MacroEditor.SetUnlocked(false);
         }
     }
 
@@ -429,13 +436,24 @@ public sealed partial class MainWindow : Window
             BuildLayerButtons(opened.Snapshot.Layers);
             BuildLayoutOptionsUi(opened.Snapshot);
 
-            _keycodeCatalog = await Task.Run(() => VialCoreClient.GetKeycodeCatalog(opened.Snapshot.Layers));
+            _keycodeCatalog = await Task.Run(() => VialCoreClient.GetKeycodeCatalogForKeyboard(
+                opened.Snapshot.Layers,
+                opened.Snapshot.MacroCount,
+                opened.Snapshot.VialProtocol));
             if (_keycodeCatalog.Count > 0 && !_keycodeCatalog.Any(c => c.Id == _activeCategoryId))
             {
                 _activeCategoryId = _keycodeCatalog[0].Id;
             }
             BuildCategoryButtons();
             RefreshPaletteItems();
+
+            MacroEditor.SetSession(
+                opened.SessionId,
+                opened.Snapshot,
+                _keycodeCatalog,
+                _sessionLock,
+                IsReadOnlyActive,
+                OsLabelsToggle.IsOn);
 
             KeyboardMetaText.Text =
                 $"{opened.Snapshot.Name} · {opened.Snapshot.Rows}×{opened.Snapshot.Cols} · VIA v{opened.Snapshot.ViaProtocol} / Vial v{opened.Snapshot.VialProtocol}";
@@ -461,6 +479,7 @@ public sealed partial class MainWindow : Window
             _selectedKeyInfo = null;
             KeyboardCanvas.SetKeyboard(null, 0, []);
             MatrixCanvas.SetKeyboard(null, 0, []);
+            MacroEditor.ClearSession();
             UpdateSafetyUi();
             ShowError($"Could not open keyboard: {ex.Message}");
             StatusText.Text = "Failed to open selected keyboard.";
@@ -886,6 +905,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         KeyboardCanvas.UseMacLabels = OsLabelsToggle.IsOn;
+        MacroEditor.SetUseMacLabels(OsLabelsToggle.IsOn);
         RefreshPaletteItems();
     }
 
@@ -1027,11 +1047,12 @@ public sealed partial class MainWindow : Window
         };
 
         KeycodeLabelDto? parsedResult = _selectedKeyInfo.Keycode;
+        uint activeProtocol = _currentSnapshot.VialProtocol;
         input.TextChanged += (_, _) =>
         {
             try
             {
-                parsedResult = VialCoreClient.ParseKeycode(input.Text);
+                parsedResult = VialCoreClient.ParseKeycodeForProtocol(input.Text, activeProtocol);
                 preview.Text = $"Preview: {parsedResult.QmkId} (0x{parsedResult.Code:X4})";
             }
             catch (Exception ex)
@@ -1165,7 +1186,10 @@ public sealed partial class MainWindow : Window
             UnlockBanner.Visibility = Visibility.Visible;
             UnlockBannerTitle.Text = _isMockSession
                 ? "Unlocking virtual keyboard..."
-                : "Hold the highlighted unlock keys on your keyboard...";
+                : BuildUnlockPromptTitle(_currentSnapshot);
+            UnlockBannerSubtitle.Text = _isMockSession
+                ? "Virtual unlock finishes automatically in about 2 seconds."
+                : "Hold those keys together until the bar fills. Release early to reset.";
             UnlockProgressBar.Value = 0;
             UnlockCountdownText.Text = $"{poll.Counter} left";
             UpdateSafetyUi();
@@ -1189,6 +1213,53 @@ public sealed partial class MainWindow : Window
             .ToList();
         KeyboardCanvas.SetHighlightedKeys(coords);
         MatrixCanvas.SetHighlightedKeys(coords);
+    }
+
+    private static string BuildUnlockPromptTitle(KeyboardSnapshotDto snapshot)
+    {
+        List<string> labels = [];
+        if (snapshot.Keymap.Count > 0)
+        {
+            foreach (List<byte> pair in snapshot.UnlockKeys)
+            {
+                if (pair.Count < 2)
+                {
+                    continue;
+                }
+                int r = pair[0];
+                int c = pair[1];
+                if (r < snapshot.Keymap[0].Count && c < snapshot.Keymap[0][r].Count)
+                {
+                    KeycodeLabelDto kc = snapshot.Keymap[0][r][c];
+                    string text = string.IsNullOrEmpty(kc.Label) ? kc.QmkId : kc.Label;
+                    labels.Add(text);
+                }
+            }
+        }
+        return labels.Count > 0
+            ? $"Hold {string.Join(" + ", labels)} on your keyboard..."
+            : "Hold the highlighted unlock keys on your keyboard...";
+    }
+
+    private void MacroEditor_UnlockRequested(object? sender, EventArgs e)
+    {
+        LockActionButton_Click(this, new RoutedEventArgs());
+    }
+
+    private void MacroEditor_MacrosSaved(object? sender, MacroSaveResultDto result)
+    {
+        if (_currentSnapshot is null)
+        {
+            return;
+        }
+        _currentSnapshot.Macros = result.Macros;
+        _currentSnapshot.MacroUsedBytes = result.UsedBytes;
+        _currentSnapshot.MacroMemory = (ushort)Math.Clamp(result.TotalBytes, 0, ushort.MaxValue);
+    }
+
+    private void MacroEditor_StatusMessage(object? sender, string message)
+    {
+        StatusText.Text = message;
     }
 
     private void CancelUnlockButton_Click(object sender, RoutedEventArgs e)
@@ -1547,11 +1618,26 @@ public sealed partial class MainWindow : Window
             BuildLayoutOptionsUi(result.Snapshot);
             KeyboardCanvas.SetKeyboard(result.Snapshot, _activeLayer, _selectedLayoutOptions);
             MatrixCanvas.SetKeyboard(result.Snapshot, 0, _selectedLayoutOptions);
+            MacroEditor.UpdateFromSnapshot(result.Snapshot);
 
             RestoreSummaryDto s = result.Summary;
-            StatusText.Text = $"Restored {s.KeysUpdated} keys, {s.EncodersUpdated} encoders" +
-                (s.LayoutOptionsUpdated ? ", layout options" : string.Empty) +
-                (s.SkippedOutOfBounds > 0 ? $" ({s.SkippedOutOfBounds} out-of-bounds skipped)." : ".");
+            List<string> parts =
+            [
+                $"{s.KeysUpdated} keys",
+                $"{s.EncodersUpdated} encoders"
+            ];
+            if (s.LayoutOptionsUpdated)
+            {
+                parts.Add("layout options");
+            }
+            if (s.MacrosUpdated > 0)
+            {
+                parts.Add($"{s.MacrosUpdated} macros");
+            }
+            string tail = s.MacrosSkippedLocked
+                ? " (unlock keyboard to restore macros)."
+                : (s.SkippedOutOfBounds > 0 ? $" ({s.SkippedOutOfBounds} out-of-bounds skipped)." : ".");
+            StatusText.Text = $"Restored {string.Join(", ", parts)}{tail}";
         }
         catch (Exception ex)
         {
@@ -1609,13 +1695,20 @@ public sealed partial class MainWindow : Window
         }
 
         bool isKeymap = sender.SelectedItem == TabKeymap;
+        bool isMacros = sender.SelectedItem == TabMacros;
         bool isMatrix = sender.SelectedItem == TabMatrixTester;
 
-        KeymapView.Visibility = isKeymap ? Visibility.Visible : Visibility.Collapsed;
-        MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderView.Visibility = (!isKeymap && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
+        if (!isMacros)
+        {
+            MacroEditor.StopRecordingIfActive();
+        }
 
-        if (!isKeymap && !isMatrix)
+        KeymapView.Visibility = isKeymap ? Visibility.Visible : Visibility.Collapsed;
+        MacroEditor.Visibility = isMacros ? Visibility.Visible : Visibility.Collapsed;
+        MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderView.Visibility = (!isKeymap && !isMacros && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!isKeymap && !isMacros && !isMatrix)
         {
             PlaceholderTitle.Text = sender.SelectedItem.Text;
             PlaceholderDescription.Text =

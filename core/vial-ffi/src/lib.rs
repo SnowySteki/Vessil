@@ -15,8 +15,10 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 use vial_core::{
-    apply_vil_backup, inspect_keyboard, keycode_catalog, list_vial_devices, load_vil_file,
-    parse_keycode, save_vil_file_atomic, KeyboardSnapshot, MockVialKeyboard, RealHidTransport,
+    apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog,
+    keycode_catalog_for_keyboard, list_vial_devices, load_vil_file, optimize_recorded_events,
+    parse_keycode, parse_keycode_for_protocol, save_vil_file_atomic, KeyboardSnapshot, MacroAction,
+    MacroMeasureResult, MacroSaveResult, MockVialKeyboard, RealHidTransport, RecordedKeyEvent,
     RestoreSummary, VialError, VialKeyboard,
 };
 
@@ -112,6 +114,27 @@ impl Session {
         match self {
             Session::Mock(kb) => kb.poll_matrix(),
             Session::Real(kb) => kb.poll_matrix(),
+        }
+    }
+
+    fn measure_macros(&self, macros: &[Vec<MacroAction>]) -> Result<MacroMeasureResult, VialError> {
+        match self {
+            Session::Mock(kb) => kb.measure_macros(macros),
+            Session::Real(kb) => kb.measure_macros(macros),
+        }
+    }
+
+    fn reload_macros(&mut self) -> Result<MacroSaveResult, VialError> {
+        match self {
+            Session::Mock(kb) => kb.reload_macros(),
+            Session::Real(kb) => kb.reload_macros(),
+        }
+    }
+
+    fn set_macros(&mut self, macros: Vec<Vec<MacroAction>>) -> Result<MacroSaveResult, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_macros(macros),
+            Session::Real(kb) => kb.set_macros(macros),
         }
     }
 
@@ -472,6 +495,22 @@ pub extern "C" fn vial_keycode_catalog_json(layer_count: u8) -> *mut c_char {
     guarded(|| ok_json(keycode_catalog(layer_count)))
 }
 
+/// Returns the categorized keycode catalog including `M0..` macro keys for the keyboard.
+#[no_mangle]
+pub extern "C" fn vial_keycode_catalog_for_keyboard_json(
+    layer_count: u8,
+    macro_count: u8,
+    vial_protocol: u32,
+) -> *mut c_char {
+    guarded(|| {
+        ok_json(keycode_catalog_for_keyboard(
+            layer_count,
+            macro_count,
+            vial_protocol,
+        ))
+    })
+}
+
 /// Parses a QMK/Vial "Any" keycode string (e.g. `KC_A`, `LCTL(KC_C)`, `0x0004`).
 ///
 /// # Safety
@@ -485,6 +524,118 @@ pub unsafe extern "C" fn vial_parse_keycode_json(expr: *const c_char) -> *mut c_
         };
         match parse_keycode(&text) {
             Ok(code) => ok_json(vial_core::decode_keycode(code)),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Parses a QMK/Vial keycode string using the connected keyboard's Vial protocol version.
+///
+/// # Safety
+/// `expr` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_parse_keycode_for_protocol_json(
+    expr: *const c_char,
+    vial_protocol: u32,
+) -> *mut c_char {
+    guarded(|| {
+        let text = match read_c_str(expr, "Keycode expression") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        match parse_keycode_for_protocol(&text, vial_protocol) {
+            Ok(code) => ok_json(decode_keycode_for_protocol(code, vial_protocol)),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Measures how many EEPROM bytes a draft macro array JSON would occupy on an open session.
+///
+/// # Safety
+/// `macros_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_measure_macros_json(
+    session_id: u64,
+    macros_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(macros_json, "Macros JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let macros: Vec<Vec<MacroAction>> = match serde_json::from_str(&raw) {
+            Ok(m) => m,
+            Err(e) => return err_json(format!("Invalid macros JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.measure_macros(&macros)) {
+            Ok(report) => ok_json(report),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Saves draft macros onto an open unlocked keyboard session.
+///
+/// # Safety
+/// `macros_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_macros_json(
+    session_id: u64,
+    macros_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(macros_json, "Macros JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let macros: Vec<Vec<MacroAction>> = match serde_json::from_str(&raw) {
+            Ok(m) => m,
+            Err(e) => return err_json(format!("Invalid macros JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_macros(macros)) {
+            Ok(result) => ok_json(result),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Reloads only the macro buffer from an open keyboard session.
+#[no_mangle]
+pub extern "C" fn vial_session_reload_macros_json(session_id: u64) -> *mut c_char {
+    guarded(|| match with_session(session_id, Session::reload_macros) {
+        Ok(result) => ok_json(result),
+        Err(e) => err_json(e.to_string()),
+    })
+}
+
+/// Converts raw recorded keystroke events into optimized macro actions for the active session.
+///
+/// # Safety
+/// `events_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_optimize_macro_events_json(
+    session_id: u64,
+    events_json: *const c_char,
+    include_delays: u8,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(events_json, "Recorded events JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let events: Vec<RecordedKeyEvent> = match serde_json::from_str(&raw) {
+            Ok(ev) => ev,
+            Err(e) => return err_json(format!("Invalid recorded events JSON: {e}")),
+        };
+        match with_session(session_id, |s| {
+            Ok(optimize_recorded_events(
+                &events,
+                include_delays != 0,
+                s.snapshot().vial_protocol,
+            ))
+        }) {
+            Ok(actions) => ok_json(actions),
             Err(e) => err_json(e.to_string()),
         }
     })
@@ -652,5 +803,80 @@ mod tests {
     #[test]
     fn free_null_is_safe() {
         unsafe { vial_free_string(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn macro_ffi_endpoints_cover_catalog_measure_save_reload_and_optimizer() {
+        let open = take_json(vial_open_mock_json());
+        assert_eq!(open["ok"], true);
+        let sid = open["data"]["session_id"].as_u64().expect("session_id");
+
+        // Protocol-aware catalog includes Macros category
+        let cat = take_json(vial_keycode_catalog_for_keyboard_json(2, 8, 6));
+        assert_eq!(cat["ok"], true);
+        assert_eq!(cat["data"].as_array().unwrap().len(), 7);
+
+        // Protocol-aware parse supports M0 on v5 vs v6
+        let m0 = CString::new("M0").unwrap();
+        let parsed_v6 = take_json(unsafe { vial_parse_keycode_for_protocol_json(m0.as_ptr(), 6) });
+        assert_eq!(parsed_v6["data"]["code"], 0x7700);
+        let parsed_v5 = take_json(unsafe { vial_parse_keycode_for_protocol_json(m0.as_ptr(), 5) });
+        assert_eq!(parsed_v5["data"]["code"], 0x5F12);
+
+        // Draft macros (8 slots matching mock)
+        let mut macros = open["data"]["snapshot"]["macros"]
+            .as_array()
+            .unwrap()
+            .clone();
+        macros[3] = serde_json::json!([
+            { "type": "text", "text": "hello" },
+            { "type": "delay", "ms": 100 }
+        ]);
+        let macros_c = CString::new(serde_json::to_string(&macros).unwrap()).unwrap();
+
+        let measured =
+            take_json(unsafe { vial_session_measure_macros_json(sid, macros_c.as_ptr()) });
+        assert_eq!(measured["ok"], true);
+        assert_eq!(measured["data"]["fits"], true);
+
+        // Writing while locked fails cleanly
+        let locked_err = take_json(unsafe { vial_session_set_macros_json(sid, macros_c.as_ptr()) });
+        assert_eq!(locked_err["ok"], false);
+
+        // Unlock, save, and reload
+        take_json(vial_session_unlock_start_json(sid));
+        for _ in 0..20 {
+            let poll = take_json(vial_session_unlock_poll_json(sid));
+            if poll["data"]["unlocked"] == true {
+                break;
+            }
+        }
+        let saved = take_json(unsafe { vial_session_set_macros_json(sid, macros_c.as_ptr()) });
+        assert_eq!(saved["ok"], true);
+        assert_eq!(saved["data"]["used_bytes"], measured["data"]["used_bytes"]);
+
+        let reloaded = take_json(vial_session_reload_macros_json(sid));
+        assert_eq!(reloaded["ok"], true);
+        assert_eq!(reloaded["data"]["macros"][3][0]["text"], "hello");
+
+        // Optimizer endpoint
+        let events_c = CString::new(
+            serde_json::json!([
+                { "keycode": 0x0004, "is_down": true },
+                { "keycode": 0x0004, "is_down": false },
+                { "keycode": 0x0005, "is_down": true },
+                { "keycode": 0x0005, "is_down": false }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let opt = take_json(unsafe {
+            vial_session_optimize_macro_events_json(sid, events_c.as_ptr(), 0)
+        });
+        assert_eq!(opt["ok"], true);
+        assert_eq!(opt["data"][0]["type"], "text");
+        assert_eq!(opt["data"][0]["text"], "ab");
+
+        take_json(vial_close_session_json(sid));
     }
 }

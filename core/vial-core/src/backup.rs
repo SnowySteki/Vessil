@@ -13,7 +13,8 @@ use serde_json::Value;
 
 use crate::error::VialError;
 use crate::keyboard::{KeyboardSnapshot, VialKeyboard};
-use crate::keycodes::parse_keycode;
+use crate::keycodes::parse_keycode_for_protocol;
+use crate::macros::{macros_to_vil_values, serialize_macros, vil_values_to_macros};
 use crate::protocol::MAX_VIL_FILE_BYTES;
 use crate::transport::HidTransport;
 
@@ -50,6 +51,10 @@ pub struct RestoreSummary {
     pub encoders_updated: usize,
     pub layout_options_updated: bool,
     pub skipped_out_of_bounds: usize,
+    #[serde(default)]
+    pub macros_updated: usize,
+    #[serde(default)]
+    pub macros_skipped_locked: bool,
 }
 
 fn parse_uid_hex(uid_str: &str) -> Result<u64, VialError> {
@@ -103,7 +108,7 @@ pub fn export_vil_to_string(snapshot: &KeyboardSnapshot) -> Result<String, VialE
         layout_options,
         encoder_layout,
         layout,
-        macros: Vec::new(),
+        macros: macros_to_vil_values(&snapshot.macros),
         tap_dance: Vec::new(),
         combo: Vec::new(),
         key_override: Vec::new(),
@@ -250,7 +255,7 @@ fn parse_vil_str(text: &str) -> Result<VilBackup, VialError> {
 
 /// Interprets one JSON keycode entry from `.vil`.
 /// Returns `Ok(None)` for unused matrix slots (`-1` or `null`).
-fn parse_vil_keycode_value(val: &Value) -> Result<Option<u16>, VialError> {
+fn parse_vil_keycode_value(val: &Value, vial_protocol: u32) -> Result<Option<u16>, VialError> {
     match val {
         Value::Null => Ok(None),
         Value::Number(n) => {
@@ -267,7 +272,7 @@ fn parse_vil_keycode_value(val: &Value) -> Result<Option<u16>, VialError> {
             )))
         }
         Value::String(s) => {
-            let code = parse_keycode(s)?;
+            let code = parse_keycode_for_protocol(s, vial_protocol)?;
             Ok(Some(code))
         }
         _ => Err(VialError::InvalidBackup(format!(
@@ -292,11 +297,14 @@ pub fn apply_vil_backup<T: HidTransport>(
         )));
     }
 
+    let vial_protocol = kb.snapshot().vial_protocol;
     let mut summary = RestoreSummary {
         keys_updated: 0,
         encoders_updated: 0,
         layout_options_updated: false,
         skipped_out_of_bounds: 0,
+        macros_updated: 0,
+        macros_skipped_locked: false,
     };
 
     // 1. Restore physical layout options when present
@@ -329,7 +337,7 @@ pub fn apply_vil_backup<T: HidTransport>(
                     summary.skipped_out_of_bounds += 1;
                     continue;
                 }
-                let Some(next_code) = parse_vil_keycode_value(val)? else {
+                let Some(next_code) = parse_vil_keycode_value(val, vial_protocol)? else {
                     continue;
                 };
                 if kb.snapshot().keymap[l][r][c].code != next_code {
@@ -353,7 +361,7 @@ pub fn apply_vil_backup<T: HidTransport>(
                 continue;
             };
             if let Some(ccw_val) = pair.first() {
-                if let Some(next_ccw) = parse_vil_keycode_value(ccw_val)? {
+                if let Some(next_ccw) = parse_vil_keycode_value(ccw_val, vial_protocol)? {
                     if existing.counter_clockwise.code != next_ccw {
                         kb.set_encoder(l as u8, existing.encoder_index, 0, next_ccw)?;
                         summary.encoders_updated += 1;
@@ -361,12 +369,36 @@ pub fn apply_vil_backup<T: HidTransport>(
                 }
             }
             if let Some(cw_val) = pair.get(1) {
-                if let Some(next_cw) = parse_vil_keycode_value(cw_val)? {
+                if let Some(next_cw) = parse_vil_keycode_value(cw_val, vial_protocol)? {
                     if existing.clockwise.code != next_cw {
                         kb.set_encoder(l as u8, existing.encoder_index, 1, next_cw)?;
                         summary.encoders_updated += 1;
                     }
                 }
+            }
+        }
+    }
+
+    // 4. Restore macros when present and supported (only when keyboard is unlocked)
+    let macro_count = usize::from(kb.snapshot().macro_count);
+    let macro_memory = usize::from(kb.snapshot().macro_memory);
+    if !backup.macros.is_empty() && macro_count > 0 && macro_memory > 0 {
+        let parsed_macros = vil_values_to_macros(&backup.macros, macro_count, vial_protocol)?;
+        let current_bytes = serialize_macros(&kb.snapshot().macros, macro_count, vial_protocol)?;
+        let next_bytes = serialize_macros(&parsed_macros, macro_count, vial_protocol)?;
+        if next_bytes != current_bytes {
+            let changed_slots = kb
+                .snapshot()
+                .macros
+                .iter()
+                .zip(parsed_macros.iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            if kb.snapshot().unlocked {
+                kb.set_macros(parsed_macros)?;
+                summary.macros_updated = changed_slots;
+            } else {
+                summary.macros_skipped_locked = true;
             }
         }
     }
@@ -470,5 +502,56 @@ mod tests {
         let err = load_vil_file(&path).expect_err("should reject oversized .vil");
         let _ = fs::remove_file(&path);
         assert!(matches!(err, VialError::InvalidBackup(_)));
+    }
+
+    #[test]
+    fn vil_backup_restores_macros_only_when_unlocked() {
+        use crate::macros::MacroAction;
+
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        kb.unlock_start().expect("unlock start");
+        for _ in 0..20 {
+            if kb.unlock_poll().expect("unlock poll").unlocked {
+                break;
+            }
+        }
+
+        let mut updated_macros = kb.snapshot().macros.clone();
+        updated_macros[2] = vec![MacroAction::Text {
+            text: "saved".into(),
+        }];
+        kb.set_macros(updated_macros).expect("set macros");
+        kb.set_keycode(0, 0, 2, 0x7702).expect("set M2 key");
+
+        let exported = export_vil_to_string(kb.snapshot()).expect("export vil");
+        let parsed = parse_vil_str(&exported).expect("parse exported vil");
+
+        // Fresh locked keyboard should restore keymap (including M2) and report macros skipped.
+        let mut locked_fresh = VialKeyboard::open(MockVialKeyboard::new()).expect("open locked");
+        let locked_summary =
+            apply_vil_backup(&mut locked_fresh, &parsed, false).expect("apply while locked");
+        assert_eq!(locked_summary.keys_updated, 1);
+        assert_eq!(locked_summary.macros_updated, 0);
+        assert!(locked_summary.macros_skipped_locked);
+        assert_eq!(locked_fresh.snapshot().keymap[0][0][2].qmk_id, "M2");
+
+        // Unlocking and re-applying should restore the changed macro slot.
+        locked_fresh.unlock_start().expect("unlock start");
+        for _ in 0..20 {
+            if locked_fresh.unlock_poll().expect("unlock poll").unlocked {
+                break;
+            }
+        }
+        let unlocked_summary =
+            apply_vil_backup(&mut locked_fresh, &parsed, false).expect("apply while unlocked");
+        assert_eq!(unlocked_summary.keys_updated, 0);
+        assert_eq!(unlocked_summary.macros_updated, 1);
+        assert!(!unlocked_summary.macros_skipped_locked);
+        assert_eq!(
+            locked_fresh.snapshot().macros[2],
+            vec![MacroAction::Text {
+                text: "saved".into()
+            }]
+        );
     }
 }

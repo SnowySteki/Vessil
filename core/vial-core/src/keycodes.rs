@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::VialError;
+use crate::protocol::VIAL_PROTOCOL_KEYCODES_V6;
+
+/// Base keycode for Vial macro keys (`M0`, `M1`, ...) on Vial protocol v5 and earlier.
+pub const QK_MACRO_V5: u16 = 0x5F12;
+/// Base keycode for Vial macro keys (`M0`, `M1`, ...) on Vial protocol v6 and newer.
+pub const QK_MACRO_V6: u16 = 0x7700;
+/// Highest valid macro index on Vial v5 so it does not overlap `QK_KB` (`0x5F80`).
+const MAX_MACRO_INDEX_V5: u16 = 0x5F7F - QK_MACRO_V5;
 
 /// Human-readable representation of a 16-bit QMK/Vial keycode.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1469,8 +1477,24 @@ const EXTRA_MOD_TAP_CODES: &[(u16, &str)] = &[
     (0x2F2C, "HYPR(KC_SPC)"),
 ];
 
-/// Decodes a 16-bit QMK/Vial keycode into its QMK identifier and a short display label.
+/// Decodes a 16-bit QMK/Vial keycode using Vial protocol v6 rules.
 pub fn decode_keycode(code: u16) -> KeycodeLabel {
+    decode_keycode_for_protocol(code, VIAL_PROTOCOL_KEYCODES_V6)
+}
+
+/// Decodes a 16-bit QMK/Vial keycode using the connected keyboard's Vial protocol version.
+pub fn decode_keycode_for_protocol(code: u16, vial_protocol: u32) -> KeycodeLabel {
+    if vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6 && (QK_MACRO_V6..=0x77FF).contains(&code) {
+        let idx = code - QK_MACRO_V6;
+        let name = format!("M{idx}");
+        return KeycodeLabel::new(code, name.clone(), name);
+    }
+    if vial_protocol < VIAL_PROTOCOL_KEYCODES_V6 && (QK_MACRO_V5..=0x5F7F).contains(&code) {
+        let idx = code - QK_MACRO_V5;
+        let name = format!("M{idx}");
+        return KeycodeLabel::new(code, name.clone(), name);
+    }
+
     if let Some(def) = KEY_DEFS.iter().find(|d| d.code == code) {
         return KeycodeLabel::new(
             def.code,
@@ -1483,7 +1507,7 @@ pub fn decode_keycode(code: u16) -> KeycodeLabel {
         // Modified basic keys (0x0100..=0x1FFF): 5-bit mod mask + 8-bit basic keycode
         0x0100..=0x1FFF => {
             let mods = ((code >> 8) & 0x1F) as u8;
-            let inner = decode_keycode(code & 0x00FF);
+            let inner = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
             let qmk_id = format_mod_wrapper(mods, &inner.qmk_id);
             let label = format_mod_label(mods, &inner.label);
             KeycodeLabel::new(code, qmk_id, label)
@@ -1491,14 +1515,14 @@ pub fn decode_keycode(code: u16) -> KeycodeLabel {
         // Mod-Tap (0x2000..=0x3FFF): 5-bit mod mask + 8-bit basic keycode
         0x2000..=0x3FFF => {
             let mods = ((code >> 8) & 0x1F) as u8;
-            let inner = decode_keycode(code & 0x00FF);
+            let inner = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
             let (qmk_id, label) = format_mod_tap(mods, &inner.qmk_id, &inner.label);
             KeycodeLabel::new(code, qmk_id, label)
         }
         // Layer tap: LT(layer, basic_kc)
         0x4000..=0x4FFF => {
             let layer = (code >> 8) & 0x0F;
-            let inner_info = decode_keycode(code & 0x00FF);
+            let inner_info = decode_keycode_for_protocol(code & 0x00FF, vial_protocol);
             KeycodeLabel::new(
                 code,
                 format!("LT({layer}, {})", inner_info.qmk_id),
@@ -1687,8 +1711,14 @@ fn mod_const_name(mods: u8) -> String {
     }
 }
 
-/// Parses a QMK/Vial keycode string (e.g. `KC_A`, `LCTL(LSFT(KC_C))`, `LT(1, KC_SPC)`, `0x0004`).
+/// Parses a QMK/Vial keycode string using Vial protocol v6 rules.
 pub fn parse_keycode(input: &str) -> Result<u16, VialError> {
+    parse_keycode_for_protocol(input, VIAL_PROTOCOL_KEYCODES_V6)
+}
+
+/// Parses a QMK/Vial keycode string (e.g. `KC_A`, `M0`, `LCTL(KC_C)`, `0x0004`)
+/// using the connected keyboard's Vial protocol version.
+pub fn parse_keycode_for_protocol(input: &str, vial_protocol: u32) -> Result<u16, VialError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(VialError::InvalidKeycode("Keycode cannot be empty".into()));
@@ -1711,6 +1741,24 @@ pub fn parse_keycode(input: &str) -> Result<u16, VialError> {
     }
 
     let upper = trimmed.to_ascii_uppercase();
+
+    // Vial macro keycodes: M0..M255 (aliases: MACRO0, QK_MACRO_0)
+    if let Some(idx) = parse_macro_index_token(&upper) {
+        if vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6 {
+            if idx <= 255 {
+                return Ok(QK_MACRO_V6 + idx);
+            }
+            return Err(VialError::InvalidKeycode(format!(
+                "Macro index must be 0..=255, got {idx}"
+            )));
+        } else if idx <= MAX_MACRO_INDEX_V5 {
+            return Ok(QK_MACRO_V5 + idx);
+        } else {
+            return Err(VialError::InvalidKeycode(format!(
+                "Macro index must be 0..={MAX_MACRO_INDEX_V5} on Vial v{vial_protocol}, got {idx}"
+            )));
+        }
+    }
 
     // Function-style macros: NAME(arg) or NAME(arg1, arg2)
     if let Some(open_idx) = upper.find('(') {
@@ -1735,6 +1783,40 @@ pub fn parse_keycode(input: &str) -> Result<u16, VialError> {
     Err(VialError::InvalidKeycode(format!(
         "Unknown keycode '{trimmed}'"
     )))
+}
+
+fn parse_macro_index_token(upper: &str) -> Option<u16> {
+    let digits = upper
+        .strip_prefix("QK_MACRO_")
+        .or_else(|| upper.strip_prefix("MACRO"))
+        .or_else(|| upper.strip_prefix('M'))?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u16>().ok()
+}
+
+/// Returns the unshifted printable ASCII character produced by a basic HID keycode, if any.
+/// Used by the macro recorder optimizer to collapse typed letters into a single `Text` step.
+pub fn basic_keycode_printable_char(code: u16) -> Option<char> {
+    match code {
+        0x0004..=0x001D => Some((b'a' + (code - 0x0004) as u8) as char), // KC_A..KC_Z
+        0x001E..=0x0026 => Some((b'1' + (code - 0x001E) as u8) as char), // KC_1..KC_9
+        0x0027 => Some('0'),
+        0x002C => Some(' '),
+        0x002D => Some('-'),
+        0x002E => Some('='),
+        0x002F => Some('['),
+        0x0030 => Some(']'),
+        0x0031 => Some('\\'),
+        0x0033 => Some(';'),
+        0x0034 => Some('\''),
+        0x0035 => Some('`'),
+        0x0036 => Some(','),
+        0x0037 => Some('.'),
+        0x0038 => Some('/'),
+        _ => None,
+    }
 }
 
 fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
@@ -1874,8 +1956,18 @@ fn parse_mod_bits(expr: &str) -> Result<u8, VialError> {
     Ok(mask & 0x1F)
 }
 
-/// Builds the full categorized keycode palette catalog for the given keyboard layer count.
+/// Builds the default categorized keycode palette catalog without keyboard-specific macro keys.
 pub fn keycode_catalog(layer_count: u8) -> Vec<KeycodeCategory> {
+    keycode_catalog_for_keyboard(layer_count, 0, VIAL_PROTOCOL_KEYCODES_V6)
+}
+
+/// Builds the full categorized keycode palette catalog including macro keys (`M0`..`M{N-1}`)
+/// when the connected keyboard reports macro slots.
+pub fn keycode_catalog_for_keyboard(
+    layer_count: u8,
+    macro_count: u8,
+    vial_protocol: u32,
+) -> Vec<KeycodeCategory> {
     let layers = layer_count.clamp(1, 16);
 
     let mut basic = Vec::new();
@@ -1939,7 +2031,7 @@ pub fn keycode_catalog(layer_count: u8) -> Vec<KeycodeCategory> {
         }
     }
 
-    vec![
+    let mut categories = vec![
         KeycodeCategory {
             id: "basic".to_string(),
             name: "Basic".to_string(),
@@ -1970,7 +2062,37 @@ pub fn keycode_catalog(layer_count: u8) -> Vec<KeycodeCategory> {
             name: "Quantum & System".to_string(),
             keycodes: quantum,
         },
-    ]
+    ];
+
+    if macro_count > 0 {
+        let base = if vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6 {
+            QK_MACRO_V6
+        } else {
+            QK_MACRO_V5
+        };
+        let max_count = if vial_protocol >= VIAL_PROTOCOL_KEYCODES_V6 {
+            u16::from(macro_count)
+        } else {
+            u16::from(macro_count).min(MAX_MACRO_INDEX_V5 + 1)
+        };
+        let macro_entries = (0..max_count)
+            .map(|idx| KeycodeEntry {
+                code: base + idx,
+                qmk_id: format!("M{idx}"),
+                label: format!("M{idx}"),
+                mac_label: None,
+                category: "macros".to_string(),
+                aliases: vec![format!("MACRO{idx}"), format!("QK_MACRO_{idx}")],
+            })
+            .collect();
+        categories.push(KeycodeCategory {
+            id: "macros".to_string(),
+            name: "Macros".to_string(),
+            keycodes: macro_entries,
+        });
+    }
+
+    categories
 }
 
 #[cfg(test)]
@@ -2026,5 +2148,37 @@ mod tests {
         assert_eq!(gui.mac_label.as_deref(), Some("⌘ Cmd"));
         let layers = cats.iter().find(|c| c.id == "layers").unwrap();
         assert_eq!(layers.keycodes.len(), 6 * 4);
+    }
+
+    #[test]
+    fn macro_keycodes_support_v5_and_v6_protocols() {
+        assert_eq!(decode_keycode_for_protocol(0x7700, 6).qmk_id, "M0");
+        assert_eq!(decode_keycode_for_protocol(0x770F, 6).qmk_id, "M15");
+        assert_eq!(decode_keycode_for_protocol(0x5F12, 5).qmk_id, "M0");
+        assert_eq!(decode_keycode_for_protocol(0x5F21, 5).qmk_id, "M15");
+
+        assert_eq!(parse_keycode_for_protocol("M0", 6).unwrap(), 0x7700);
+        assert_eq!(parse_keycode_for_protocol("m15", 6).unwrap(), 0x770F);
+        assert_eq!(parse_keycode_for_protocol("MACRO2", 6).unwrap(), 0x7702);
+        assert_eq!(parse_keycode_for_protocol("QK_MACRO_3", 6).unwrap(), 0x7703);
+
+        assert_eq!(parse_keycode_for_protocol("M0", 5).unwrap(), 0x5F12);
+        assert_eq!(parse_keycode_for_protocol("M15", 5).unwrap(), 0x5F21);
+        assert!(parse_keycode_for_protocol("M200", 5).is_err());
+
+        let v6_cats = keycode_catalog_for_keyboard(2, 8, 6);
+        assert_eq!(v6_cats.len(), 7);
+        let macros = v6_cats.iter().find(|c| c.id == "macros").unwrap();
+        assert_eq!(macros.keycodes.len(), 8);
+        assert_eq!(macros.keycodes[0].code, 0x7700);
+
+        let v5_cats = keycode_catalog_for_keyboard(2, 4, 5);
+        let v5_macros = v5_cats.iter().find(|c| c.id == "macros").unwrap();
+        assert_eq!(v5_macros.keycodes[0].code, 0x5F12);
+
+        assert_eq!(basic_keycode_printable_char(0x0004), Some('a'));
+        assert_eq!(basic_keycode_printable_char(0x002C), Some(' '));
+        assert_eq!(basic_keycode_printable_char(0x0027), Some('0'));
+        assert_eq!(basic_keycode_printable_char(0x0028), None); // Enter
     }
 }
