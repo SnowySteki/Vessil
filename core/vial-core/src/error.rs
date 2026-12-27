@@ -26,4 +26,16 @@ pub enum VialError {
 
     #[error("Device not found: {0}")]
     DeviceNotFound(String),
+
+    #[error("File I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Invalid keycode: {0}")]
+    InvalidKeycode(String),
+
+    #[error("Invalid .vil backup file: {0}")]
+    InvalidBackup(String),
+
+    #[error("Unsupported operation: {0}")]
+    Unsupported(String),
 }

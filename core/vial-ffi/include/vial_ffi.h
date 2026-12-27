@@ -1,6 +1,8 @@
 #ifndef VIAL_FFI_H
 #define VIAL_FFI_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,6 +19,30 @@ char* vial_core_version(void);
 char* vial_list_devices_json(void);
 char* vial_inspect_mock_json(void);
 char* vial_inspect_device_by_path_json(const char* path);
+
+char* vial_open_mock_json(void);
+char* vial_open_device_json(const char* path);
+char* vial_close_session_json(uint64_t session_id);
+char* vial_close_all_sessions_json(void);
+
+char* vial_session_snapshot_json(uint64_t session_id);
+char* vial_session_set_keycode_json(uint64_t session_id, uint8_t layer, uint8_t row, uint8_t col, uint16_t keycode);
+char* vial_session_set_encoder_json(uint64_t session_id, uint8_t layer, uint8_t encoder_index, uint8_t dir, uint16_t keycode);
+char* vial_session_set_layout_options_json(uint64_t session_id, uint32_t value);
+
+char* vial_session_unlock_start_json(uint64_t session_id);
+char* vial_session_unlock_poll_json(uint64_t session_id);
+char* vial_session_lock_json(uint64_t session_id);
+
+char* vial_session_poll_matrix_json(uint64_t session_id);
+char* vial_session_mock_set_matrix_key_json(uint64_t session_id, uint8_t row, uint8_t col, uint8_t pressed);
+
+char* vial_keycode_catalog_json(uint8_t layer_count);
+char* vial_parse_keycode_json(const char* expr);
+
+char* vial_session_save_vil_json(uint64_t session_id, const char* file_path);
+char* vial_session_load_vil_json(uint64_t session_id, const char* file_path, uint8_t ignore_uid);
+
 void vial_free_string(char* ptr);
 
 #ifdef __cplusplus

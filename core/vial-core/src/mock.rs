@@ -5,11 +5,15 @@ use serde_json::json;
 use crate::error::VialError;
 use crate::protocol::{
     CMD_VIAL_GET_DEFINITION, CMD_VIAL_GET_ENCODER, CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE,
-    CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIA_GET_KEYBOARD_VALUE, CMD_VIA_GET_LAYER_COUNT,
-    CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_VIAL_PREFIX, MSG_LEN,
-    VIA_LAYOUT_OPTIONS,
+    CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIAL_LOCK, CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL,
+    CMD_VIAL_UNLOCK_START, CMD_VIA_GET_KEYBOARD_VALUE, CMD_VIA_GET_LAYER_COUNT,
+    CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_SET_KEYBOARD_VALUE,
+    CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX, MSG_LEN, VIA_LAYOUT_OPTIONS, VIA_SWITCH_MATRIX_STATE,
 };
 use crate::transport::HidTransport;
+
+/// Default number of unlock poll ticks before the virtual keyboard unlocks.
+const MOCK_UNLOCK_POLL_TICKS: u8 = 12;
 
 /// Built-in virtual Vial keyboard for safe offline testing.
 ///
@@ -25,11 +29,15 @@ pub struct MockVialKeyboard {
     compressed_definition: Vec<u8>,
     /// Keymap laid out as `[layer][row][col]` of 16-bit QMK keycodes.
     keymap: Vec<Vec<Vec<u16>>>,
-    /// Encoder bindings laid out as `[layer]` -> `(clockwise, counter_clockwise)`.
+    /// Encoder bindings laid out as `[layer]` -> `(counter_clockwise, clockwise)`.
     encoders: Vec<(u16, u16)>,
     layout_options: u32,
     unlocked: bool,
+    unlock_in_progress: bool,
+    unlock_counter: u8,
     unlock_keys: Vec<(u8, u8)>,
+    /// Simulated pressed keys for the Matrix Tester (`[row][col]`).
+    pressed_matrix: Vec<Vec<bool>>,
 }
 
 impl Default for MockVialKeyboard {
@@ -92,23 +100,43 @@ impl MockVialKeyboard {
             vec![0x0001, 0x0001, 0x0001, 0x0001, 0x004C], // ..., Del
         ];
 
+        let rows = 4;
+        let cols = 5;
+
         Self {
             via_protocol: 9,
             vial_protocol: 6,
             keyboard_uid: 0x0001_0203_0405_0607,
-            rows: 4,
-            cols: 5,
+            rows,
+            cols,
             layers: 2,
             compressed_definition,
             keymap: vec![layer0, layer1],
             encoders: vec![
-                (0x00A9, 0x00AA), // Layer 0: Vol+ / Vol-
-                (0x00AB, 0x00AC), // Layer 1: Next / Prev
+                (0x00AA, 0x00A9), // Layer 0: CCW Vol-, CW Vol+
+                (0x00AC, 0x00AB), // Layer 1: CCW Prev, CW Next
             ],
             layout_options: 0,
             unlocked: false,
+            unlock_in_progress: false,
+            unlock_counter: 0,
             unlock_keys: vec![(0, 0), (0, 1)],
+            pressed_matrix: vec![vec![false; cols]; rows],
         }
+    }
+
+    /// Simulates pressing or releasing a physical switch on the virtual keyboard.
+    pub fn set_matrix_key(&mut self, row: u8, col: u8, pressed: bool) -> Result<(), VialError> {
+        let r = row as usize;
+        let c = col as usize;
+        if r >= self.rows || c >= self.cols {
+            return Err(VialError::Protocol(format!(
+                "Mock matrix coordinate ({row}, {col}) is out of bounds ({}x{})",
+                self.rows, self.cols
+            )));
+        }
+        self.pressed_matrix[r][c] = pressed;
+        Ok(())
     }
 
     fn flat_keymap_bytes(&self) -> Vec<u8> {
@@ -141,6 +169,41 @@ impl HidTransport for MockVialKeyboard {
                 resp[0] = CMD_VIA_GET_KEYBOARD_VALUE;
                 resp[1] = VIA_LAYOUT_OPTIONS;
                 resp[2..6].copy_from_slice(&self.layout_options.to_be_bytes());
+            }
+            CMD_VIA_GET_KEYBOARD_VALUE if packet[1] == VIA_SWITCH_MATRIX_STATE => {
+                resp[0] = CMD_VIA_GET_KEYBOARD_VALUE;
+                resp[1] = VIA_SWITCH_MATRIX_STATE;
+                // Mirror real Vial security: matrix stays blank while locked.
+                if self.unlocked {
+                    let row_bytes = self.cols.div_ceil(8);
+                    for (r, row) in self.pressed_matrix.iter().enumerate() {
+                        let start = 2 + r * row_bytes;
+                        if start + row_bytes > MSG_LEN {
+                            break;
+                        }
+                        for (c, &pressed) in row.iter().enumerate() {
+                            if pressed {
+                                let byte_idx = start + (row_bytes - 1 - (c / 8));
+                                resp[byte_idx] |= 1 << (c % 8);
+                            }
+                        }
+                    }
+                }
+            }
+            CMD_VIA_SET_KEYBOARD_VALUE if packet[1] == VIA_LAYOUT_OPTIONS => {
+                self.layout_options =
+                    u32::from_be_bytes([packet[2], packet[3], packet[4], packet[5]]);
+                resp.copy_from_slice(packet);
+            }
+            CMD_VIA_SET_KEYCODE => {
+                let layer = packet[1] as usize;
+                let row = packet[2] as usize;
+                let col = packet[3] as usize;
+                let keycode = u16::from_be_bytes([packet[4], packet[5]]);
+                if layer < self.layers && row < self.rows && col < self.cols {
+                    self.keymap[layer][row][col] = keycode;
+                }
+                resp.copy_from_slice(packet);
             }
             CMD_VIA_KEYMAP_GET_BUFFER => {
                 let offset = u16::from_be_bytes([packet[1], packet[2]]) as usize;
@@ -175,20 +238,58 @@ impl HidTransport for MockVialKeyboard {
                     let layer = packet[2] as usize;
                     let idx = packet[3] as usize;
                     if idx == 0 {
-                        if let Some(&(cw, ccw)) = self.encoders.get(layer) {
-                            resp[0..2].copy_from_slice(&cw.to_be_bytes());
-                            resp[2..4].copy_from_slice(&ccw.to_be_bytes());
+                        if let Some(&(ccw, cw)) = self.encoders.get(layer) {
+                            resp[0..2].copy_from_slice(&ccw.to_be_bytes());
+                            resp[2..4].copy_from_slice(&cw.to_be_bytes());
+                        }
+                    }
+                }
+                CMD_VIAL_SET_ENCODER => {
+                    let layer = packet[2] as usize;
+                    let idx = packet[3] as usize;
+                    let dir = packet[4];
+                    let keycode = u16::from_be_bytes([packet[5], packet[6]]);
+                    if idx == 0 {
+                        if let Some(pair) = self.encoders.get_mut(layer) {
+                            if dir == 0 {
+                                pair.0 = keycode;
+                            } else if dir == 1 {
+                                pair.1 = keycode;
+                            }
                         }
                     }
                 }
                 CMD_VIAL_GET_UNLOCK_STATUS => {
                     resp.fill(0xFF);
                     resp[0] = u8::from(self.unlocked);
-                    resp[1] = 0; // not currently unlocking
+                    resp[1] = u8::from(self.unlock_in_progress);
                     for (slot, &(row, col)) in self.unlock_keys.iter().take(15).enumerate() {
                         resp[2 + slot * 2] = row;
                         resp[3 + slot * 2] = col;
                     }
+                }
+                CMD_VIAL_UNLOCK_START => {
+                    if !self.unlocked {
+                        self.unlock_in_progress = true;
+                        self.unlock_counter = MOCK_UNLOCK_POLL_TICKS;
+                    }
+                }
+                CMD_VIAL_UNLOCK_POLL => {
+                    if self.unlock_in_progress {
+                        self.unlock_counter = self.unlock_counter.saturating_sub(1);
+                        if self.unlock_counter == 0 {
+                            self.unlocked = true;
+                            self.unlock_in_progress = false;
+                        }
+                    }
+                    resp[0] = u8::from(self.unlocked);
+                    resp[1] = u8::from(self.unlock_in_progress);
+                    resp[2] = self.unlock_counter;
+                }
+                CMD_VIAL_LOCK => {
+                    self.unlocked = false;
+                    self.unlock_in_progress = false;
+                    self.unlock_counter = 0;
                 }
                 other => {
                     return Err(VialError::Protocol(format!(

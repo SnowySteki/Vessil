@@ -1,0 +1,474 @@
+//! Safe import and export for Vial `.vil` backup files (JSON format).
+//!
+//! Saves always write to a sibling temporary file, flush to disk, and atomically replace
+//! the destination (with retry on Windows file locks) so an existing backup is never corrupted.
+
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::VialError;
+use crate::keyboard::{KeyboardSnapshot, VialKeyboard};
+use crate::keycodes::parse_keycode;
+use crate::protocol::MAX_VIL_FILE_BYTES;
+use crate::transport::HidTransport;
+
+/// Standard Vial `.vil` backup JSON schema (version 1).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VilBackup {
+    pub version: u32,
+    pub uid: u64,
+    #[serde(default)]
+    pub layout_options: i64,
+    /// Per-layer list of encoder bindings, each encoded as `[CCW, CW]`.
+    #[serde(default)]
+    pub encoder_layout: Vec<Vec<Vec<Value>>>,
+    /// 3D keymap array indexed as `[layer][row][col]`.
+    pub layout: Vec<Vec<Vec<Value>>>,
+    #[serde(default, rename = "macro")]
+    pub macros: Vec<Value>,
+    #[serde(default)]
+    pub tap_dance: Vec<Value>,
+    #[serde(default)]
+    pub combo: Vec<Value>,
+    #[serde(default)]
+    pub key_override: Vec<Value>,
+    #[serde(default)]
+    pub vial_protocol: Option<u32>,
+    #[serde(default)]
+    pub via_protocol: Option<u16>,
+}
+
+/// Summary returned after restoring a `.vil` backup onto a keyboard.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RestoreSummary {
+    pub keys_updated: usize,
+    pub encoders_updated: usize,
+    pub layout_options_updated: bool,
+    pub skipped_out_of_bounds: usize,
+}
+
+fn parse_uid_hex(uid_str: &str) -> Result<u64, VialError> {
+    let trimmed = uid_str
+        .strip_prefix("0x")
+        .or_else(|| uid_str.strip_prefix("0X"))
+        .unwrap_or(uid_str);
+    u64::from_str_radix(trimmed, 16)
+        .map_err(|_| VialError::InvalidBackup(format!("Invalid keyboard UID: {uid_str}")))
+}
+
+/// Converts the current keyboard snapshot into a pretty-printed `.vil` JSON string.
+pub fn export_vil_to_string(snapshot: &KeyboardSnapshot) -> Result<String, VialError> {
+    let uid = parse_uid_hex(&snapshot.keyboard_uid)?;
+    let layout_options = snapshot.layout_options_value.map(i64::from).unwrap_or(-1);
+
+    let layout: Vec<Vec<Vec<Value>>> = snapshot
+        .keymap
+        .iter()
+        .map(|layer| {
+            layer
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|kc| Value::String(kc.qmk_id.clone()))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+
+    let encoder_layout: Vec<Vec<Vec<Value>>> = snapshot
+        .encoders
+        .iter()
+        .map(|layer| {
+            layer
+                .iter()
+                .map(|enc| {
+                    vec![
+                        Value::String(enc.counter_clockwise.qmk_id.clone()),
+                        Value::String(enc.clockwise.qmk_id.clone()),
+                    ]
+                })
+                .collect()
+        })
+        .collect();
+
+    let backup = VilBackup {
+        version: 1,
+        uid,
+        layout_options,
+        encoder_layout,
+        layout,
+        macros: Vec::new(),
+        tap_dance: Vec::new(),
+        combo: Vec::new(),
+        key_override: Vec::new(),
+        vial_protocol: Some(snapshot.vial_protocol),
+        via_protocol: Some(snapshot.via_protocol),
+    };
+
+    Ok(serde_json::to_string_pretty(&backup)?)
+}
+
+/// Saves a keyboard snapshot to `path` using a sibling temp file and atomic replacement.
+pub fn save_vil_file_atomic(snapshot: &KeyboardSnapshot, path: &Path) -> Result<(), VialError> {
+    let json_text = export_vil_to_string(snapshot)?;
+    if json_text.len() > MAX_VIL_FILE_BYTES {
+        return Err(VialError::InvalidBackup(format!(
+            "Exported backup is too large ({} bytes, limit {MAX_VIL_FILE_BYTES})",
+            json_text.len()
+        )));
+    }
+
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("backup.vil");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".{stem}.{}.{nanos}.tmp", std::process::id()));
+
+    // Write and flush the temp file completely before replacing the target file.
+    {
+        let mut file = File::create(&tmp_path)?;
+        file.write_all(json_text.as_bytes())?;
+        file.sync_all()?;
+    }
+
+    if let Err(err) = replace_file_atomic(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+
+    Ok(())
+}
+
+#[cfg(windows)]
+fn replace_file_atomic(tmp_path: &Path, dest_path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::thread;
+    use std::time::Duration;
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    extern "system" {
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
+    fn to_wide_null(path: &Path) -> Vec<u16> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        wide
+    }
+
+    let src = to_wide_null(tmp_path);
+    let dst = to_wide_null(dest_path);
+    let mut last_err = std::io::Error::other("Unknown file replace error");
+
+    for attempt in 0..5 {
+        // SAFETY: Both slices are valid, null-terminated UTF-16 paths that stay alive during the call.
+        let ok = unsafe {
+            MoveFileExW(
+                src.as_ptr(),
+                dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+
+        last_err = std::io::Error::last_os_error();
+        let code = last_err.raw_os_error().unwrap_or(0);
+        if (code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION) && attempt < 4 {
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        break;
+    }
+
+    Err(last_err)
+}
+
+#[cfg(not(windows))]
+fn replace_file_atomic(tmp_path: &Path, dest_path: &Path) -> std::io::Result<()> {
+    fs::rename(tmp_path, dest_path)
+}
+
+/// Loads and validates a `.vil` file with a strict byte cap (`MAX_VIL_FILE_BYTES`).
+pub fn load_vil_file(path: &Path) -> Result<VilBackup, VialError> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if meta.len() > MAX_VIL_FILE_BYTES as u64 {
+        return Err(VialError::InvalidBackup(format!(
+            "File is too large ({} bytes, limit is {MAX_VIL_FILE_BYTES} bytes)",
+            meta.len()
+        )));
+    }
+
+    let mut bytes = Vec::new();
+    file.take(MAX_VIL_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_VIL_FILE_BYTES {
+        return Err(VialError::InvalidBackup(format!(
+            "File exceeds safety limit of {MAX_VIL_FILE_BYTES} bytes"
+        )));
+    }
+
+    let text = String::from_utf8(bytes)
+        .map_err(|_| VialError::InvalidBackup("File is not valid UTF-8 text".into()))?;
+    parse_vil_str(&text)
+}
+
+fn parse_vil_str(text: &str) -> Result<VilBackup, VialError> {
+    let backup: VilBackup = serde_json::from_str(text)?;
+    if backup.version != 1 {
+        return Err(VialError::InvalidBackup(format!(
+            "Unsupported .vil backup version {} (expected 1)",
+            backup.version
+        )));
+    }
+    Ok(backup)
+}
+
+/// Interprets one JSON keycode entry from `.vil`.
+/// Returns `Ok(None)` for unused matrix slots (`-1` or `null`).
+fn parse_vil_keycode_value(val: &Value) -> Result<Option<u16>, VialError> {
+    match val {
+        Value::Null => Ok(None),
+        Value::Number(n) => {
+            if let Some(signed) = n.as_i64() {
+                if signed == -1 {
+                    return Ok(None);
+                }
+                if (0..=i64::from(u16::MAX)).contains(&signed) {
+                    return Ok(Some(signed as u16));
+                }
+            }
+            Err(VialError::InvalidBackup(format!(
+                "Invalid numeric keycode in backup: {val}"
+            )))
+        }
+        Value::String(s) => {
+            let code = parse_keycode(s)?;
+            Ok(Some(code))
+        }
+        _ => Err(VialError::InvalidBackup(format!(
+            "Unexpected keycode entry in backup: {val}"
+        ))),
+    }
+}
+
+/// Applies a parsed `.vil` backup to an open keyboard session.
+///
+/// Only sends write commands for values that actually differ from the current keyboard state.
+pub fn apply_vil_backup<T: HidTransport>(
+    kb: &mut VialKeyboard<T>,
+    backup: &VilBackup,
+    ignore_uid: bool,
+) -> Result<RestoreSummary, VialError> {
+    let current_uid = kb.keyboard_uid_u64()?;
+    if !ignore_uid && backup.uid != current_uid {
+        return Err(VialError::InvalidBackup(format!(
+            "This backup is for a different keyboard (backup UID 0x{:016X}, connected UID 0x{current_uid:016X})",
+            backup.uid
+        )));
+    }
+
+    let mut summary = RestoreSummary {
+        keys_updated: 0,
+        encoders_updated: 0,
+        layout_options_updated: false,
+        skipped_out_of_bounds: 0,
+    };
+
+    // 1. Restore physical layout options when present
+    if backup.layout_options >= 0 && !kb.snapshot().layout_options.is_empty() {
+        let next_opts = backup.layout_options as u32;
+        if kb.snapshot().layout_options_value != Some(next_opts) {
+            kb.set_layout_options(next_opts)?;
+            summary.layout_options_updated = true;
+        }
+    }
+
+    // 2. Restore changed keymap entries
+    let layers = kb.snapshot().layers as usize;
+    let rows = kb.snapshot().rows as usize;
+    let cols = kb.snapshot().cols as usize;
+
+    for (l, layer_rows) in backup.layout.iter().enumerate() {
+        if l >= layers {
+            summary.skipped_out_of_bounds +=
+                layer_rows.iter().map(std::vec::Vec::len).sum::<usize>();
+            continue;
+        }
+        for (r, row_vals) in layer_rows.iter().enumerate() {
+            if r >= rows {
+                summary.skipped_out_of_bounds += row_vals.len();
+                continue;
+            }
+            for (c, val) in row_vals.iter().enumerate() {
+                if c >= cols {
+                    summary.skipped_out_of_bounds += 1;
+                    continue;
+                }
+                let Some(next_code) = parse_vil_keycode_value(val)? else {
+                    continue;
+                };
+                if kb.snapshot().keymap[l][r][c].code != next_code {
+                    kb.set_keycode(l as u8, r as u8, c as u8, next_code)?;
+                    summary.keys_updated += 1;
+                }
+            }
+        }
+    }
+
+    // 3. Restore changed rotary encoder bindings ([CCW, CW])
+    for (l, layer_encoders) in backup.encoder_layout.iter().enumerate() {
+        if l >= layers {
+            summary.skipped_out_of_bounds += layer_encoders.len();
+            continue;
+        }
+        let known_encoders = kb.snapshot().encoders[l].clone();
+        for (enc_pos, pair) in layer_encoders.iter().enumerate() {
+            let Some(existing) = known_encoders.get(enc_pos) else {
+                summary.skipped_out_of_bounds += 1;
+                continue;
+            };
+            if let Some(ccw_val) = pair.first() {
+                if let Some(next_ccw) = parse_vil_keycode_value(ccw_val)? {
+                    if existing.counter_clockwise.code != next_ccw {
+                        kb.set_encoder(l as u8, existing.encoder_index, 0, next_ccw)?;
+                        summary.encoders_updated += 1;
+                    }
+                }
+            }
+            if let Some(cw_val) = pair.get(1) {
+                if let Some(next_cw) = parse_vil_keycode_value(cw_val)? {
+                    if existing.clockwise.code != next_cw {
+                        kb.set_encoder(l as u8, existing.encoder_index, 1, next_cw)?;
+                        summary.encoders_updated += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(summary)
+}
+
+/// Helper used by tests and diagnostics to create a temp path safely inside the OS temp folder.
+#[cfg(test)]
+fn test_temp_path(name: &str) -> std::path::PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("vial_newui_{}_{nanos}_{name}", std::process::id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::MockVialKeyboard;
+
+    #[test]
+    fn atomic_save_overwrite_load_and_restore_round_trip() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        kb.set_keycode(0, 1, 0, 0x0004).expect("edit key"); // KC_A
+        kb.set_encoder(0, 0, 0, 0x00A8).expect("edit ccw"); // KC_MUTE
+        kb.set_layout_options(1).expect("edit opts");
+
+        let path = test_temp_path("roundtrip.vil");
+        save_vil_file_atomic(kb.snapshot(), &path).expect("initial atomic save");
+        // Overwrite the same file atomically
+        save_vil_file_atomic(kb.snapshot(), &path).expect("atomic overwrite");
+
+        let loaded = load_vil_file(&path).expect("load backup");
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.layout_options, 1);
+
+        // Restore onto a fresh mock keyboard
+        let mut fresh = VialKeyboard::open(MockVialKeyboard::new()).expect("open fresh mock");
+        let summary = apply_vil_backup(&mut fresh, &loaded, false).expect("restore backup");
+        assert_eq!(summary.keys_updated, 1);
+        assert_eq!(summary.encoders_updated, 1);
+        assert!(summary.layout_options_updated);
+        assert_eq!(summary.skipped_out_of_bounds, 0);
+        assert_eq!(fresh.snapshot().keymap[0][1][0].qmk_id, "KC_A");
+        assert_eq!(
+            fresh.snapshot().encoders[0][0].counter_clockwise.qmk_id,
+            "KC_MUTE"
+        );
+        assert_eq!(fresh.snapshot().layout_options_value, Some(1));
+    }
+
+    #[test]
+    fn rejects_uid_mismatch_unless_ignored() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        let mut backup = parse_vil_str(&export_vil_to_string(kb.snapshot()).unwrap()).unwrap();
+        backup.uid = 0xDEAD_BEEF;
+
+        assert!(apply_vil_backup(&mut kb, &backup, false).is_err());
+        let summary = apply_vil_backup(&mut kb, &backup, true).expect("ignore uid");
+        assert_eq!(summary.keys_updated, 0);
+    }
+
+    #[test]
+    fn skips_minus_one_slots_and_parses_legacy_aliases() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        let raw = format!(
+            r#"{{
+                "version": 1,
+                "uid": {},
+                "layout_options": -1,
+                "layout": [[[-1, "KC_BSPACE", null]]],
+                "encoder_layout": [[["KC_AUDIO_MUTE", "KC_ENTER"]]]
+            }}"#,
+            kb.keyboard_uid_u64().unwrap()
+        );
+        let backup = parse_vil_str(&raw).expect("parse legacy backup");
+        let summary = apply_vil_backup(&mut kb, &backup, false).expect("apply legacy backup");
+        assert_eq!(summary.keys_updated, 1);
+        assert_eq!(summary.encoders_updated, 2);
+        assert!(!summary.layout_options_updated);
+        assert_eq!(kb.snapshot().keymap[0][0][1].qmk_id, "KC_BSPC");
+        assert_eq!(
+            kb.snapshot().encoders[0][0].counter_clockwise.qmk_id,
+            "KC_MUTE"
+        );
+        assert_eq!(kb.snapshot().encoders[0][0].clockwise.qmk_id, "KC_ENT");
+    }
+
+    #[test]
+    fn rejects_oversized_vil_file() {
+        let path = test_temp_path("oversized.vil");
+        {
+            let mut f = File::create(&path).expect("create temp");
+            let buf = vec![b' '; MAX_VIL_FILE_BYTES + 16];
+            f.write_all(&buf).expect("write oversized");
+        }
+        let err = load_vil_file(&path).expect_err("should reject oversized .vil");
+        let _ = fs::remove_file(&path);
+        assert!(matches!(err, VialError::InvalidBackup(_)));
+    }
+}

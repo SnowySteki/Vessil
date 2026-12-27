@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::error::VialError;
+
 /// Human-readable representation of a 16-bit QMK/Vial keycode.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeycodeLabel {
@@ -18,29 +20,1492 @@ impl KeycodeLabel {
     }
 }
 
+/// One keycode item displayed inside the searchable categorized palette.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeycodeEntry {
+    pub code: u16,
+    pub qmk_id: String,
+    pub label: String,
+    pub mac_label: Option<String>,
+    pub category: String,
+    pub aliases: Vec<String>,
+}
+
+/// A named category of keycodes for the UI palette.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeycodeCategory {
+    pub id: String,
+    pub name: String,
+    pub keycodes: Vec<KeycodeEntry>,
+}
+
+/// Static table entry for basic, media, mouse, and quantum keycodes.
+struct KeyDef {
+    code: u16,
+    qmk_id: &'static str,
+    label: &'static str,
+    mac_label: Option<&'static str>,
+    category: &'static str,
+    aliases: &'static [&'static str],
+}
+
+const KEY_DEFS: &[KeyDef] = &[
+    // --- Special / Basic ---
+    KeyDef {
+        code: 0x0000,
+        qmk_id: "KC_NO",
+        label: "None",
+        mac_label: None,
+        category: "basic",
+        aliases: &["XXXXXXX", "NO"],
+    },
+    KeyDef {
+        code: 0x0001,
+        qmk_id: "KC_TRNS",
+        label: "▽",
+        mac_label: None,
+        category: "basic",
+        aliases: &["_______", "KC_TRANSPARENT", "TRNS"],
+    },
+    // --- Letters A-Z ---
+    KeyDef {
+        code: 0x0004,
+        qmk_id: "KC_A",
+        label: "A",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0005,
+        qmk_id: "KC_B",
+        label: "B",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0006,
+        qmk_id: "KC_C",
+        label: "C",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0007,
+        qmk_id: "KC_D",
+        label: "D",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0008,
+        qmk_id: "KC_E",
+        label: "E",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0009,
+        qmk_id: "KC_F",
+        label: "F",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x000A,
+        qmk_id: "KC_G",
+        label: "G",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x000B,
+        qmk_id: "KC_H",
+        label: "H",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x000C,
+        qmk_id: "KC_I",
+        label: "I",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x000D,
+        qmk_id: "KC_J",
+        label: "J",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x000E,
+        qmk_id: "KC_K",
+        label: "K",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x000F,
+        qmk_id: "KC_L",
+        label: "L",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0010,
+        qmk_id: "KC_M",
+        label: "M",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0011,
+        qmk_id: "KC_N",
+        label: "N",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0012,
+        qmk_id: "KC_O",
+        label: "O",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0013,
+        qmk_id: "KC_P",
+        label: "P",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0014,
+        qmk_id: "KC_Q",
+        label: "Q",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0015,
+        qmk_id: "KC_R",
+        label: "R",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0016,
+        qmk_id: "KC_S",
+        label: "S",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0017,
+        qmk_id: "KC_T",
+        label: "T",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0018,
+        qmk_id: "KC_U",
+        label: "U",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0019,
+        qmk_id: "KC_V",
+        label: "V",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x001A,
+        qmk_id: "KC_W",
+        label: "W",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x001B,
+        qmk_id: "KC_X",
+        label: "X",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x001C,
+        qmk_id: "KC_Y",
+        label: "Y",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x001D,
+        qmk_id: "KC_Z",
+        label: "Z",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    // --- Number row 1-0 ---
+    KeyDef {
+        code: 0x001E,
+        qmk_id: "KC_1",
+        label: "1",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x001F,
+        qmk_id: "KC_2",
+        label: "2",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0020,
+        qmk_id: "KC_3",
+        label: "3",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0021,
+        qmk_id: "KC_4",
+        label: "4",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0022,
+        qmk_id: "KC_5",
+        label: "5",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0023,
+        qmk_id: "KC_6",
+        label: "6",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0024,
+        qmk_id: "KC_7",
+        label: "7",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0025,
+        qmk_id: "KC_8",
+        label: "8",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0026,
+        qmk_id: "KC_9",
+        label: "9",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0027,
+        qmk_id: "KC_0",
+        label: "0",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    // --- Editing, whitespace, punctuation ---
+    KeyDef {
+        code: 0x0028,
+        qmk_id: "KC_ENT",
+        label: "Enter",
+        mac_label: Some("↩"),
+        category: "basic",
+        aliases: &["KC_ENTER"],
+    },
+    KeyDef {
+        code: 0x0029,
+        qmk_id: "KC_ESC",
+        label: "Esc",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_ESCAPE"],
+    },
+    KeyDef {
+        code: 0x002A,
+        qmk_id: "KC_BSPC",
+        label: "Bksp",
+        mac_label: Some("⌫"),
+        category: "basic",
+        aliases: &["KC_BSPACE", "KC_BACKSPACE"],
+    },
+    KeyDef {
+        code: 0x002B,
+        qmk_id: "KC_TAB",
+        label: "Tab",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x002C,
+        qmk_id: "KC_SPC",
+        label: "Space",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_SPACE"],
+    },
+    KeyDef {
+        code: 0x002D,
+        qmk_id: "KC_MINS",
+        label: "-",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_MINUS"],
+    },
+    KeyDef {
+        code: 0x002E,
+        qmk_id: "KC_EQL",
+        label: "=",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_EQUAL"],
+    },
+    KeyDef {
+        code: 0x002F,
+        qmk_id: "KC_LBRC",
+        label: "[",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_LBRACKET"],
+    },
+    KeyDef {
+        code: 0x0030,
+        qmk_id: "KC_RBRC",
+        label: "]",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_RBRACKET"],
+    },
+    KeyDef {
+        code: 0x0031,
+        qmk_id: "KC_BSLS",
+        label: "\\",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_BSLASH"],
+    },
+    KeyDef {
+        code: 0x0032,
+        qmk_id: "KC_NUHS",
+        label: "#",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_NONUS_HASH"],
+    },
+    KeyDef {
+        code: 0x0033,
+        qmk_id: "KC_SCLN",
+        label: ";",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_SCOLON"],
+    },
+    KeyDef {
+        code: 0x0034,
+        qmk_id: "KC_QUOT",
+        label: "'",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_QUOTE"],
+    },
+    KeyDef {
+        code: 0x0035,
+        qmk_id: "KC_GRV",
+        label: "`",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_GRAVE"],
+    },
+    KeyDef {
+        code: 0x0036,
+        qmk_id: "KC_COMM",
+        label: ",",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_COMMA"],
+    },
+    KeyDef {
+        code: 0x0037,
+        qmk_id: "KC_DOT",
+        label: ".",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0038,
+        qmk_id: "KC_SLSH",
+        label: "/",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_SLASH"],
+    },
+    KeyDef {
+        code: 0x0039,
+        qmk_id: "KC_CAPS",
+        label: "Caps",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_CAPSLOCK", "KC_CLCK"],
+    },
+    KeyDef {
+        code: 0x0046,
+        qmk_id: "KC_PSCR",
+        label: "PrtSc",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_PSCREEN"],
+    },
+    KeyDef {
+        code: 0x0047,
+        qmk_id: "KC_SCRL",
+        label: "ScrLk",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_SCROLLLOCK", "KC_SLCK"],
+    },
+    KeyDef {
+        code: 0x0048,
+        qmk_id: "KC_PAUS",
+        label: "Pause",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_PAUSE"],
+    },
+    KeyDef {
+        code: 0x0049,
+        qmk_id: "KC_INS",
+        label: "Ins",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_INSERT"],
+    },
+    KeyDef {
+        code: 0x004A,
+        qmk_id: "KC_HOME",
+        label: "Home",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x004B,
+        qmk_id: "KC_PGUP",
+        label: "PgUp",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x004C,
+        qmk_id: "KC_DEL",
+        label: "Del",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_DELETE"],
+    },
+    KeyDef {
+        code: 0x004D,
+        qmk_id: "KC_END",
+        label: "End",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x004E,
+        qmk_id: "KC_PGDN",
+        label: "PgDn",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_PGDOWN"],
+    },
+    KeyDef {
+        code: 0x004F,
+        qmk_id: "KC_RGHT",
+        label: "→",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_RIGHT"],
+    },
+    KeyDef {
+        code: 0x0050,
+        qmk_id: "KC_LEFT",
+        label: "←",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0051,
+        qmk_id: "KC_DOWN",
+        label: "↓",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0052,
+        qmk_id: "KC_UP",
+        label: "↑",
+        mac_label: None,
+        category: "basic",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0064,
+        qmk_id: "KC_NUBS",
+        label: "NUBS",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_NONUS_BSLASH"],
+    },
+    KeyDef {
+        code: 0x0065,
+        qmk_id: "KC_APP",
+        label: "Menu",
+        mac_label: None,
+        category: "basic",
+        aliases: &["KC_APPLICATION"],
+    },
+    // --- Modifiers ---
+    KeyDef {
+        code: 0x00E0,
+        qmk_id: "KC_LCTL",
+        label: "LCtrl",
+        mac_label: Some("⌃ Ctrl"),
+        category: "mods_tap",
+        aliases: &["KC_LCTRL"],
+    },
+    KeyDef {
+        code: 0x00E1,
+        qmk_id: "KC_LSFT",
+        label: "LShift",
+        mac_label: Some("⇧ Shift"),
+        category: "mods_tap",
+        aliases: &["KC_LSHIFT"],
+    },
+    KeyDef {
+        code: 0x00E2,
+        qmk_id: "KC_LALT",
+        label: "LAlt",
+        mac_label: Some("⌥ Opt"),
+        category: "mods_tap",
+        aliases: &["KC_LOPT"],
+    },
+    KeyDef {
+        code: 0x00E3,
+        qmk_id: "KC_LGUI",
+        label: "LWin",
+        mac_label: Some("⌘ Cmd"),
+        category: "mods_tap",
+        aliases: &["KC_LCMD", "KC_LWIN"],
+    },
+    KeyDef {
+        code: 0x00E4,
+        qmk_id: "KC_RCTL",
+        label: "RCtrl",
+        mac_label: Some("⌃ Ctrl"),
+        category: "mods_tap",
+        aliases: &["KC_RCTRL"],
+    },
+    KeyDef {
+        code: 0x00E5,
+        qmk_id: "KC_RSFT",
+        label: "RShift",
+        mac_label: Some("⇧ Shift"),
+        category: "mods_tap",
+        aliases: &["KC_RSHIFT"],
+    },
+    KeyDef {
+        code: 0x00E6,
+        qmk_id: "KC_RALT",
+        label: "RAlt",
+        mac_label: Some("⌥ Opt"),
+        category: "mods_tap",
+        aliases: &["KC_ROPT", "KC_ALGR"],
+    },
+    KeyDef {
+        code: 0x00E7,
+        qmk_id: "KC_RGUI",
+        label: "RWin",
+        mac_label: Some("⌘ Cmd"),
+        category: "mods_tap",
+        aliases: &["KC_RCMD", "KC_RWIN"],
+    },
+    // --- Function keys F1-F24 ---
+    KeyDef {
+        code: 0x003A,
+        qmk_id: "KC_F1",
+        label: "F1",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x003B,
+        qmk_id: "KC_F2",
+        label: "F2",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x003C,
+        qmk_id: "KC_F3",
+        label: "F3",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x003D,
+        qmk_id: "KC_F4",
+        label: "F4",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x003E,
+        qmk_id: "KC_F5",
+        label: "F5",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x003F,
+        qmk_id: "KC_F6",
+        label: "F6",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0040,
+        qmk_id: "KC_F7",
+        label: "F7",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0041,
+        qmk_id: "KC_F8",
+        label: "F8",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0042,
+        qmk_id: "KC_F9",
+        label: "F9",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0043,
+        qmk_id: "KC_F10",
+        label: "F10",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0044,
+        qmk_id: "KC_F11",
+        label: "F11",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0045,
+        qmk_id: "KC_F12",
+        label: "F12",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0068,
+        qmk_id: "KC_F13",
+        label: "F13",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0069,
+        qmk_id: "KC_F14",
+        label: "F14",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x006A,
+        qmk_id: "KC_F15",
+        label: "F15",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x006B,
+        qmk_id: "KC_F16",
+        label: "F16",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x006C,
+        qmk_id: "KC_F17",
+        label: "F17",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x006D,
+        qmk_id: "KC_F18",
+        label: "F18",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x006E,
+        qmk_id: "KC_F19",
+        label: "F19",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x006F,
+        qmk_id: "KC_F20",
+        label: "F20",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0070,
+        qmk_id: "KC_F21",
+        label: "F21",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0071,
+        qmk_id: "KC_F22",
+        label: "F22",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0072,
+        qmk_id: "KC_F23",
+        label: "F23",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0073,
+        qmk_id: "KC_F24",
+        label: "F24",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    // --- Numpad ---
+    KeyDef {
+        code: 0x0053,
+        qmk_id: "KC_NUM",
+        label: "NumLk",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &["KC_NUMLOCK", "KC_NLCK"],
+    },
+    KeyDef {
+        code: 0x0054,
+        qmk_id: "KC_PSLS",
+        label: "Num/",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0055,
+        qmk_id: "KC_PAST",
+        label: "Num*",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0056,
+        qmk_id: "KC_PMNS",
+        label: "Num-",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0057,
+        qmk_id: "KC_PPLS",
+        label: "Num+",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0058,
+        qmk_id: "KC_PENT",
+        label: "Num↵",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0059,
+        qmk_id: "KC_P1",
+        label: "Num1",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x005A,
+        qmk_id: "KC_P2",
+        label: "Num2",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x005B,
+        qmk_id: "KC_P3",
+        label: "Num3",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x005C,
+        qmk_id: "KC_P4",
+        label: "Num4",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x005D,
+        qmk_id: "KC_P5",
+        label: "Num5",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x005E,
+        qmk_id: "KC_P6",
+        label: "Num6",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x005F,
+        qmk_id: "KC_P7",
+        label: "Num7",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0060,
+        qmk_id: "KC_P8",
+        label: "Num8",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0061,
+        qmk_id: "KC_P9",
+        label: "Num9",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0062,
+        qmk_id: "KC_P0",
+        label: "Num0",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x0063,
+        qmk_id: "KC_PDOT",
+        label: "Num.",
+        mac_label: None,
+        category: "fn_numpad",
+        aliases: &[],
+    },
+    // --- Media & Consumer keys (0x00A5..=0x00BE) ---
+    KeyDef {
+        code: 0x00A5,
+        qmk_id: "KC_PWR",
+        label: "Power",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_SYSTEM_POWER"],
+    },
+    KeyDef {
+        code: 0x00A6,
+        qmk_id: "KC_SLEP",
+        label: "Sleep",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_SYSTEM_SLEEP"],
+    },
+    KeyDef {
+        code: 0x00A7,
+        qmk_id: "KC_WAKE",
+        label: "Wake",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_SYSTEM_WAKE"],
+    },
+    KeyDef {
+        code: 0x00A8,
+        qmk_id: "KC_MUTE",
+        label: "Mute",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_AUDIO_MUTE"],
+    },
+    KeyDef {
+        code: 0x00A9,
+        qmk_id: "KC_VOLU",
+        label: "Vol+",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_AUDIO_VOL_UP"],
+    },
+    KeyDef {
+        code: 0x00AA,
+        qmk_id: "KC_VOLD",
+        label: "Vol-",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_AUDIO_VOL_DOWN"],
+    },
+    KeyDef {
+        code: 0x00AB,
+        qmk_id: "KC_MNXT",
+        label: "Next",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_NEXT_TRACK"],
+    },
+    KeyDef {
+        code: 0x00AC,
+        qmk_id: "KC_MPRV",
+        label: "Prev",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_PREV_TRACK"],
+    },
+    KeyDef {
+        code: 0x00AD,
+        qmk_id: "KC_MSTP",
+        label: "Stop",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_STOP"],
+    },
+    KeyDef {
+        code: 0x00AE,
+        qmk_id: "KC_MPLY",
+        label: "Play",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_PLAY_PAUSE"],
+    },
+    KeyDef {
+        code: 0x00AF,
+        qmk_id: "KC_MSEL",
+        label: "Media",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_SELECT"],
+    },
+    KeyDef {
+        code: 0x00B0,
+        qmk_id: "KC_EJCT",
+        label: "Eject",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_EJECT"],
+    },
+    KeyDef {
+        code: 0x00B1,
+        qmk_id: "KC_MAIL",
+        label: "Mail",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x00B2,
+        qmk_id: "KC_CALC",
+        label: "Calc",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_CALCULATOR"],
+    },
+    KeyDef {
+        code: 0x00B3,
+        qmk_id: "KC_MYCM",
+        label: "My PC",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MY_COMPUTER"],
+    },
+    KeyDef {
+        code: 0x00B4,
+        qmk_id: "KC_WSCH",
+        label: "Search",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_SEARCH"],
+    },
+    KeyDef {
+        code: 0x00B5,
+        qmk_id: "KC_WHOM",
+        label: "WWW Home",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_HOME"],
+    },
+    KeyDef {
+        code: 0x00B6,
+        qmk_id: "KC_WBAK",
+        label: "Back",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_BACK"],
+    },
+    KeyDef {
+        code: 0x00B7,
+        qmk_id: "KC_WFWD",
+        label: "Fwd",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_FORWARD"],
+    },
+    KeyDef {
+        code: 0x00B8,
+        qmk_id: "KC_WSTP",
+        label: "WWW Stop",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_STOP"],
+    },
+    KeyDef {
+        code: 0x00B9,
+        qmk_id: "KC_WREF",
+        label: "Refresh",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_REFRESH"],
+    },
+    KeyDef {
+        code: 0x00BA,
+        qmk_id: "KC_WFAV",
+        label: "Fav",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_WWW_FAVORITES"],
+    },
+    KeyDef {
+        code: 0x00BB,
+        qmk_id: "KC_MFFD",
+        label: "FFwd",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_FAST_FORWARD"],
+    },
+    KeyDef {
+        code: 0x00BC,
+        qmk_id: "KC_MRWD",
+        label: "Rew",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MEDIA_REWIND"],
+    },
+    KeyDef {
+        code: 0x00BD,
+        qmk_id: "KC_BRIU",
+        label: "Bright+",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_BRIGHTNESS_UP"],
+    },
+    KeyDef {
+        code: 0x00BE,
+        qmk_id: "KC_BRID",
+        label: "Bright-",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_BRIGHTNESS_DOWN"],
+    },
+    // --- Mouse keys (0x00CD..=0x00DF) ---
+    KeyDef {
+        code: 0x00CD,
+        qmk_id: "KC_MS_U",
+        label: "Mouse ↑",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_UP"],
+    },
+    KeyDef {
+        code: 0x00CE,
+        qmk_id: "KC_MS_D",
+        label: "Mouse ↓",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_DOWN"],
+    },
+    KeyDef {
+        code: 0x00CF,
+        qmk_id: "KC_MS_L",
+        label: "Mouse ←",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_LEFT"],
+    },
+    KeyDef {
+        code: 0x00D0,
+        qmk_id: "KC_MS_R",
+        label: "Mouse →",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_RIGHT"],
+    },
+    KeyDef {
+        code: 0x00D1,
+        qmk_id: "KC_BTN1",
+        label: "Btn 1",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN1"],
+    },
+    KeyDef {
+        code: 0x00D2,
+        qmk_id: "KC_BTN2",
+        label: "Btn 2",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN2"],
+    },
+    KeyDef {
+        code: 0x00D3,
+        qmk_id: "KC_BTN3",
+        label: "Btn 3",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN3"],
+    },
+    KeyDef {
+        code: 0x00D4,
+        qmk_id: "KC_BTN4",
+        label: "Btn 4",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN4"],
+    },
+    KeyDef {
+        code: 0x00D5,
+        qmk_id: "KC_BTN5",
+        label: "Btn 5",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_BTN5"],
+    },
+    KeyDef {
+        code: 0x00D9,
+        qmk_id: "KC_WH_U",
+        label: "Wheel ↑",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_UP"],
+    },
+    KeyDef {
+        code: 0x00DA,
+        qmk_id: "KC_WH_D",
+        label: "Wheel ↓",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_DOWN"],
+    },
+    KeyDef {
+        code: 0x00DB,
+        qmk_id: "KC_WH_L",
+        label: "Wheel ←",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_LEFT"],
+    },
+    KeyDef {
+        code: 0x00DC,
+        qmk_id: "KC_WH_R",
+        label: "Wheel →",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_WH_RIGHT"],
+    },
+    KeyDef {
+        code: 0x00DD,
+        qmk_id: "KC_ACL0",
+        label: "Mouse A0",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_ACCEL0"],
+    },
+    KeyDef {
+        code: 0x00DE,
+        qmk_id: "KC_ACL1",
+        label: "Mouse A1",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_ACCEL1"],
+    },
+    KeyDef {
+        code: 0x00DF,
+        qmk_id: "KC_ACL2",
+        label: "Mouse A2",
+        mac_label: None,
+        category: "media_mouse",
+        aliases: &["KC_MS_ACCEL2"],
+    },
+    // --- Quantum / System (QMK v6) ---
+    KeyDef {
+        code: 0x7C00,
+        qmk_id: "QK_BOOT",
+        label: "Bootloader",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["RESET", "QK_BOOTLOADER"],
+    },
+    KeyDef {
+        code: 0x7C01,
+        qmk_id: "QK_RBT",
+        label: "Reboot",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["QK_REBOOT"],
+    },
+    KeyDef {
+        code: 0x7C03,
+        qmk_id: "EE_CLR",
+        label: "EE Clear",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["EEP_RST"],
+    },
+    KeyDef {
+        code: 0x7C16,
+        qmk_id: "QK_GESC",
+        label: "Grave Esc",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_GESC"],
+    },
+    KeyDef {
+        code: 0x7C17,
+        qmk_id: "SC_LSPO",
+        label: "LSPO (",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_LSPO"],
+    },
+    KeyDef {
+        code: 0x7C18,
+        qmk_id: "SC_RSPC",
+        label: "RSPC )",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_RSPC"],
+    },
+    KeyDef {
+        code: 0x7C73,
+        qmk_id: "CW_TOGG",
+        label: "CapsWord",
+        mac_label: None,
+        category: "quantum",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x7012,
+        qmk_id: "NK_ON",
+        label: "NKRO On",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["KC_NKRO_ON", "MAGIC_NO_GUI"],
+    },
+    KeyDef {
+        code: 0x7013,
+        qmk_id: "NK_OFF",
+        label: "NKRO Off",
+        mac_label: None,
+        category: "quantum",
+        aliases: &[],
+    },
+    KeyDef {
+        code: 0x7014,
+        qmk_id: "NK_TOGG",
+        label: "NKRO",
+        mac_label: None,
+        category: "quantum",
+        aliases: &[],
+    },
+];
+
+/// Common modifier-key and modifier-tap presets shown in the Modifiers & Tap palette tab.
+const EXTRA_MOD_TAP_CODES: &[(u16, &str)] = &[
+    // One-Shot Modifiers
+    (0x5501, "OSM(MOD_LCTL)"),
+    (0x5502, "OSM(MOD_LSFT)"),
+    (0x5504, "OSM(MOD_LALT)"),
+    (0x5508, "OSM(MOD_LGUI)"),
+    (0x5511, "OSM(MOD_RCTL)"),
+    (0x5512, "OSM(MOD_RSFT)"),
+    (0x5514, "OSM(MOD_RALT)"),
+    (0x5518, "OSM(MOD_RGUI)"),
+    // Popular shortcuts
+    (0x0106, "LCTL(KC_C)"),
+    (0x0119, "LCTL(KC_V)"),
+    (0x011B, "LCTL(KC_X)"),
+    (0x011D, "LCTL(KC_Z)"),
+    (0x0104, "LCTL(KC_A)"),
+    (0x0116, "LCTL(KC_S)"),
+    (0x032B, "C_S(KC_TAB)"),
+    (0x074C, "MEH(KC_DEL)"),
+    // Mod-Tap examples
+    (0x212C, "LCTL_T(KC_SPC)"),
+    (0x222C, "LSFT_T(KC_SPC)"),
+    (0x242C, "LALT_T(KC_SPC)"),
+    (0x282C, "LGUI_T(KC_SPC)"),
+    (0x2129, "LCTL_T(KC_ESC)"),
+    (0x212B, "LCTL_T(KC_TAB)"),
+    (0x2228, "LSFT_T(KC_ENT)"),
+    (0x2F2C, "HYPR(KC_SPC)"),
+];
+
 /// Decodes a 16-bit QMK/Vial keycode into its QMK identifier and a short display label.
-///
-/// Covers all standard basic HID keycodes (`0x0000`..=`0x00FF`) plus common QMK layer
-/// keycodes (`TO`, `MO`, `DF`, `TG`, `OSL`, `TT`, `LT`). Anything outside those ranges
-/// falls back cleanly to its hex value (`0xXXXX`).
 pub fn decode_keycode(code: u16) -> KeycodeLabel {
-    if let Some((qmk_id, label)) = lookup_basic(code) {
-        return KeycodeLabel::new(code, qmk_id, label);
+    if let Some(def) = KEY_DEFS.iter().find(|d| d.code == code) {
+        return KeycodeLabel::new(
+            def.code,
+            def.qmk_id,
+            if def.code == 0x0000 { "" } else { def.label },
+        );
     }
 
     match code {
-        // Layer tap: LT(layer, basic_kc) — bits 11..8 hold layer, bits 7..0 hold basic keycode
+        // Modified basic keys (0x0100..=0x1FFF): 5-bit mod mask + 8-bit basic keycode
+        0x0100..=0x1FFF => {
+            let mods = ((code >> 8) & 0x1F) as u8;
+            let inner = decode_keycode(code & 0x00FF);
+            let qmk_id = format_mod_wrapper(mods, &inner.qmk_id);
+            let label = format_mod_label(mods, &inner.label);
+            KeycodeLabel::new(code, qmk_id, label)
+        }
+        // Mod-Tap (0x2000..=0x3FFF): 5-bit mod mask + 8-bit basic keycode
+        0x2000..=0x3FFF => {
+            let mods = ((code >> 8) & 0x1F) as u8;
+            let inner = decode_keycode(code & 0x00FF);
+            let (qmk_id, label) = format_mod_tap(mods, &inner.qmk_id, &inner.label);
+            KeycodeLabel::new(code, qmk_id, label)
+        }
+        // Layer tap: LT(layer, basic_kc)
         0x4000..=0x4FFF => {
             let layer = (code >> 8) & 0x0F;
-            let inner = code & 0x00FF;
-            let inner_info = decode_keycode(inner);
+            let inner_info = decode_keycode(code & 0x00FF);
             KeycodeLabel::new(
                 code,
                 format!("LT({layer}, {})", inner_info.qmk_id),
                 format!("LT{layer} {}", inner_info.label),
             )
         }
-        // QMK layer-switching ranges (verified from quantum/keycodes.h)
+        // QMK layer-switching ranges
         0x5200..=0x521F => {
             let layer = code - 0x5200;
             KeycodeLabel::new(code, format!("TO({layer})"), format!("TO({layer})"))
@@ -65,6 +1530,16 @@ pub fn decode_keycode(code: u16) -> KeycodeLabel {
             let layer = code - 0x52C0;
             KeycodeLabel::new(code, format!("TT({layer})"), format!("TT({layer})"))
         }
+        // One-Shot Mods (0x5500..=0x551F)
+        0x5500..=0x551F => {
+            let mods = (code & 0x1F) as u8;
+            let name = mod_const_name(mods);
+            KeycodeLabel::new(
+                code,
+                format!("OSM({name})"),
+                format!("OSM {}", mod_short_label(mods)),
+            )
+        }
         _ => {
             let hex = format!("0x{code:04X}");
             KeycodeLabel::new(code, hex.clone(), hex)
@@ -72,156 +1547,430 @@ pub fn decode_keycode(code: u16) -> KeycodeLabel {
     }
 }
 
-fn lookup_basic(code: u16) -> Option<(&'static str, &'static str)> {
-    let pair = match code {
-        0x0000 => ("KC_NO", ""),
-        0x0001 => ("KC_TRNS", "▽"),
+fn mod_prefix_names(mods: u8) -> Vec<&'static str> {
+    let right = (mods & 0x10) != 0;
+    let mut parts = Vec::new();
+    if (mods & 0x01) != 0 {
+        parts.push(if right { "RCTL" } else { "LCTL" });
+    }
+    if (mods & 0x02) != 0 {
+        parts.push(if right { "RSFT" } else { "LSFT" });
+    }
+    if (mods & 0x04) != 0 {
+        parts.push(if right { "RALT" } else { "LALT" });
+    }
+    if (mods & 0x08) != 0 {
+        parts.push(if right { "RGUI" } else { "LGUI" });
+    }
+    parts
+}
 
-        // Letters A-Z
-        0x0004 => ("KC_A", "A"),
-        0x0005 => ("KC_B", "B"),
-        0x0006 => ("KC_C", "C"),
-        0x0007 => ("KC_D", "D"),
-        0x0008 => ("KC_E", "E"),
-        0x0009 => ("KC_F", "F"),
-        0x000A => ("KC_G", "G"),
-        0x000B => ("KC_H", "H"),
-        0x000C => ("KC_I", "I"),
-        0x000D => ("KC_J", "J"),
-        0x000E => ("KC_K", "K"),
-        0x000F => ("KC_L", "L"),
-        0x0010 => ("KC_M", "M"),
-        0x0011 => ("KC_N", "N"),
-        0x0012 => ("KC_O", "O"),
-        0x0013 => ("KC_P", "P"),
-        0x0014 => ("KC_Q", "Q"),
-        0x0015 => ("KC_R", "R"),
-        0x0016 => ("KC_S", "S"),
-        0x0017 => ("KC_T", "T"),
-        0x0018 => ("KC_U", "U"),
-        0x0019 => ("KC_V", "V"),
-        0x001A => ("KC_W", "W"),
-        0x001B => ("KC_X", "X"),
-        0x001C => ("KC_Y", "Y"),
-        0x001D => ("KC_Z", "Z"),
+fn format_mod_wrapper(mods: u8, inner_qmk: &str) -> String {
+    match mods {
+        0x01 => format!("LCTL({inner_qmk})"),
+        0x02 => format!("LSFT({inner_qmk})"),
+        0x04 => format!("LALT({inner_qmk})"),
+        0x08 => format!("LGUI({inner_qmk})"),
+        0x11 => format!("RCTL({inner_qmk})"),
+        0x12 => format!("RSFT({inner_qmk})"),
+        0x14 => format!("RALT({inner_qmk})"),
+        0x18 => format!("RGUI({inner_qmk})"),
+        0x03 => format!("C_S({inner_qmk})"),
+        0x05 => format!("LCA({inner_qmk})"),
+        0x06 => format!("LSA({inner_qmk})"),
+        0x0A => format!("SGUI({inner_qmk})"),
+        0x07 => format!("MEH({inner_qmk})"),
+        0x0F => format!("HYPR({inner_qmk})"),
+        _ => {
+            let parts = mod_prefix_names(mods);
+            if parts.is_empty() {
+                inner_qmk.to_string()
+            } else {
+                let mut out = inner_qmk.to_string();
+                for name in parts.into_iter().rev() {
+                    out = format!("{name}({out})");
+                }
+                out
+            }
+        }
+    }
+}
 
-        // Number row 1-0
-        0x001E => ("KC_1", "1"),
-        0x001F => ("KC_2", "2"),
-        0x0020 => ("KC_3", "3"),
-        0x0021 => ("KC_4", "4"),
-        0x0022 => ("KC_5", "5"),
-        0x0023 => ("KC_6", "6"),
-        0x0024 => ("KC_7", "7"),
-        0x0025 => ("KC_8", "8"),
-        0x0026 => ("KC_9", "9"),
-        0x0027 => ("KC_0", "0"),
+fn format_mod_label(mods: u8, inner_label: &str) -> String {
+    let tag = mod_short_label(mods);
+    if tag.is_empty() {
+        inner_label.to_string()
+    } else {
+        format!("{tag}+{inner_label}")
+    }
+}
 
-        // Editing & whitespace
-        0x0028 => ("KC_ENT", "Enter"),
-        0x0029 => ("KC_ESC", "Esc"),
-        0x002A => ("KC_BSPC", "Bksp"),
-        0x002B => ("KC_TAB", "Tab"),
-        0x002C => ("KC_SPC", "Space"),
-        0x002D => ("KC_MINS", "-"),
-        0x002E => ("KC_EQL", "="),
-        0x002F => ("KC_LBRC", "["),
-        0x0030 => ("KC_RBRC", "]"),
-        0x0031 => ("KC_BSLS", "\\"),
-        0x0032 => ("KC_NUHS", "#"),
-        0x0033 => ("KC_SCLN", ";"),
-        0x0034 => ("KC_QUOT", "'"),
-        0x0035 => ("KC_GRV", "`"),
-        0x0036 => ("KC_COMM", ","),
-        0x0037 => ("KC_DOT", "."),
-        0x0038 => ("KC_SLSH", "/"),
-        0x0039 => ("KC_CAPS", "Caps"),
+fn mod_short_label(mods: u8) -> String {
+    match mods {
+        0x01 => "C".to_string(),
+        0x02 => "S".to_string(),
+        0x04 => "A".to_string(),
+        0x08 => "G".to_string(),
+        0x11 => "RC".to_string(),
+        0x12 => "RS".to_string(),
+        0x14 => "RA".to_string(),
+        0x18 => "RG".to_string(),
+        0x03 => "CS".to_string(),
+        0x05 => "CA".to_string(),
+        0x06 => "SA".to_string(),
+        0x0A => "SG".to_string(),
+        0x07 => "Meh".to_string(),
+        0x0F => "Hypr".to_string(),
+        _ => {
+            let mut s = String::new();
+            if (mods & 0x10) != 0 {
+                s.push('R');
+            }
+            if (mods & 0x01) != 0 {
+                s.push('C');
+            }
+            if (mods & 0x02) != 0 {
+                s.push('S');
+            }
+            if (mods & 0x04) != 0 {
+                s.push('A');
+            }
+            if (mods & 0x08) != 0 {
+                s.push('G');
+            }
+            s
+        }
+    }
+}
 
-        // Function keys F1-F12
-        0x003A => ("KC_F1", "F1"),
-        0x003B => ("KC_F2", "F2"),
-        0x003C => ("KC_F3", "F3"),
-        0x003D => ("KC_F4", "F4"),
-        0x003E => ("KC_F5", "F5"),
-        0x003F => ("KC_F6", "F6"),
-        0x0040 => ("KC_F7", "F7"),
-        0x0041 => ("KC_F8", "F8"),
-        0x0042 => ("KC_F9", "F9"),
-        0x0043 => ("KC_F10", "F10"),
-        0x0044 => ("KC_F11", "F11"),
-        0x0045 => ("KC_F12", "F12"),
-
-        // Navigation & system
-        0x0046 => ("KC_PSCR", "PrtSc"),
-        0x0047 => ("KC_SCRL", "ScrLk"),
-        0x0048 => ("KC_PAUS", "Pause"),
-        0x0049 => ("KC_INS", "Ins"),
-        0x004A => ("KC_HOME", "Home"),
-        0x004B => ("KC_PGUP", "PgUp"),
-        0x004C => ("KC_DEL", "Del"),
-        0x004D => ("KC_END", "End"),
-        0x004E => ("KC_PGDN", "PgDn"),
-        0x004F => ("KC_RGHT", "→"),
-        0x0050 => ("KC_LEFT", "←"),
-        0x0051 => ("KC_DOWN", "↓"),
-        0x0052 => ("KC_UP", "↑"),
-
-        // Numpad
-        0x0053 => ("KC_NUM", "NumLk"),
-        0x0054 => ("KC_PSLS", "Num/"),
-        0x0055 => ("KC_PAST", "Num*"),
-        0x0056 => ("KC_PMNS", "Num-"),
-        0x0057 => ("KC_PPLS", "Num+"),
-        0x0058 => ("KC_PENT", "Num↵"),
-        0x0059 => ("KC_P1", "Num1"),
-        0x005A => ("KC_P2", "Num2"),
-        0x005B => ("KC_P3", "Num3"),
-        0x005C => ("KC_P4", "Num4"),
-        0x005D => ("KC_P5", "Num5"),
-        0x005E => ("KC_P6", "Num6"),
-        0x005F => ("KC_P7", "Num7"),
-        0x0060 => ("KC_P8", "Num8"),
-        0x0061 => ("KC_P9", "Num9"),
-        0x0062 => ("KC_P0", "Num0"),
-        0x0063 => ("KC_PDOT", "Num."),
-        0x0064 => ("KC_NUBS", "NUBS"),
-        0x0065 => ("KC_APP", "Menu"),
-
-        // Function keys F13-F24
-        0x0068 => ("KC_F13", "F13"),
-        0x0069 => ("KC_F14", "F14"),
-        0x006A => ("KC_F15", "F15"),
-        0x006B => ("KC_F16", "F16"),
-        0x006C => ("KC_F17", "F17"),
-        0x006D => ("KC_F18", "F18"),
-        0x006E => ("KC_F19", "F19"),
-        0x006F => ("KC_F20", "F20"),
-        0x0070 => ("KC_F21", "F21"),
-        0x0071 => ("KC_F22", "F22"),
-        0x0072 => ("KC_F23", "F23"),
-        0x0073 => ("KC_F24", "F24"),
-
-        // Common media / consumer keys (QMK basic range)
-        0x00A8 => ("KC_MUTE", "Mute"),
-        0x00A9 => ("KC_VOLU", "Vol+"),
-        0x00AA => ("KC_VOLD", "Vol-"),
-        0x00AB => ("KC_MNXT", "Next"),
-        0x00AC => ("KC_MPRV", "Prev"),
-        0x00AD => ("KC_MSTP", "Stop"),
-        0x00AE => ("KC_MPLY", "Play"),
-
-        // Modifiers
-        0x00E0 => ("KC_LCTL", "LCtrl"),
-        0x00E1 => ("KC_LSFT", "LShift"),
-        0x00E2 => ("KC_LALT", "LAlt"),
-        0x00E3 => ("KC_LGUI", "LWin"),
-        0x00E4 => ("KC_RCTL", "RCtrl"),
-        0x00E5 => ("KC_RSFT", "RShift"),
-        0x00E6 => ("KC_RALT", "RAlt"),
-        0x00E7 => ("KC_RGUI", "RWin"),
-        _ => return None,
+fn format_mod_tap(mods: u8, inner_qmk: &str, inner_label: &str) -> (String, String) {
+    let (macro_name, short) = match mods {
+        0x01 => ("LCTL_T", "C/"),
+        0x02 => ("LSFT_T", "S/"),
+        0x04 => ("LALT_T", "A/"),
+        0x08 => ("LGUI_T", "G/"),
+        0x11 => ("RCTL_T", "RC/"),
+        0x12 => ("RSFT_T", "RS/"),
+        0x14 => ("RALT_T", "RA/"),
+        0x18 => ("RGUI_T", "RG/"),
+        0x07 => ("MEH_T", "Meh/"),
+        0x0F => ("ALL_T", "All/"),
+        _ => {
+            return (
+                format!("MT(0x{mods:02X}, {inner_qmk})"),
+                format!("MT/{inner_label}"),
+            );
+        }
     };
-    Some(pair)
+    (
+        format!("{macro_name}({inner_qmk})"),
+        format!("{short}{inner_label}"),
+    )
+}
+
+fn mod_const_name(mods: u8) -> String {
+    match mods {
+        0x01 => "MOD_LCTL".to_string(),
+        0x02 => "MOD_LSFT".to_string(),
+        0x04 => "MOD_LALT".to_string(),
+        0x08 => "MOD_LGUI".to_string(),
+        0x11 => "MOD_RCTL".to_string(),
+        0x12 => "MOD_RSFT".to_string(),
+        0x14 => "MOD_RALT".to_string(),
+        0x18 => "MOD_RGUI".to_string(),
+        0x03 => "MOD_LCTL | MOD_LSFT".to_string(),
+        0x05 => "MOD_LCTL | MOD_LALT".to_string(),
+        0x06 => "MOD_LSFT | MOD_LALT".to_string(),
+        0x07 => "MOD_MEH".to_string(),
+        0x0F => "MOD_HYPR".to_string(),
+        _ => format!("0x{mods:02X}"),
+    }
+}
+
+/// Parses a QMK/Vial keycode string (e.g. `KC_A`, `LCTL(LSFT(KC_C))`, `LT(1, KC_SPC)`, `0x0004`).
+pub fn parse_keycode(input: &str) -> Result<u16, VialError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(VialError::InvalidKeycode("Keycode cannot be empty".into()));
+    }
+
+    // Hex literal (e.g. 0x0004)
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        return u16::from_str_radix(hex, 16)
+            .map_err(|_| VialError::InvalidKeycode(format!("Invalid hex keycode '{trimmed}'")));
+    }
+
+    // Decimal literal (e.g. 4)
+    if trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return trimmed
+            .parse::<u16>()
+            .map_err(|_| VialError::InvalidKeycode(format!("Keycode out of range: '{trimmed}'")));
+    }
+
+    let upper = trimmed.to_ascii_uppercase();
+
+    // Function-style macros: NAME(arg) or NAME(arg1, arg2)
+    if let Some(open_idx) = upper.find('(') {
+        if !upper.ends_with(')') {
+            return Err(VialError::InvalidKeycode(format!(
+                "Missing closing ')' in '{trimmed}'"
+            )));
+        }
+        let func = upper[..open_idx].trim();
+        let inner = trimmed[open_idx + 1..trimmed.len() - 1].trim();
+        return parse_macro_keycode(func, inner);
+    }
+
+    // Exact match against canonical names or aliases
+    for def in KEY_DEFS {
+        if def.qmk_id == upper || def.aliases.iter().any(|a| *a == upper) {
+            return Ok(def.code);
+        }
+    }
+
+    // Allow shorthand like "NO", "TRNS" handled above, or plain keycode lookup without prefix
+    Err(VialError::InvalidKeycode(format!(
+        "Unknown keycode '{trimmed}'"
+    )))
+}
+
+fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
+    match func {
+        "MO" => parse_layer_key(0x5220, inner, "MO"),
+        "TO" => parse_layer_key(0x5200, inner, "TO"),
+        "DF" => parse_layer_key(0x5240, inner, "DF"),
+        "TG" => parse_layer_key(0x5260, inner, "TG"),
+        "OSL" => parse_layer_key(0x5280, inner, "OSL"),
+        "TT" => parse_layer_key(0x52C0, inner, "TT"),
+        "LT" => {
+            let (layer_str, kc_str) = split_two_args(inner, "LT")?;
+            let layer = parse_number_u8(layer_str, "LT layer")?;
+            if layer > 15 {
+                return Err(VialError::InvalidKeycode(format!(
+                    "LT layer must be 0..=15, got {layer}"
+                )));
+            }
+            let inner_code = parse_keycode(kc_str)?;
+            if inner_code > 0x00FF {
+                return Err(VialError::InvalidKeycode(format!(
+                    "LT inner keycode must be basic (0x0000..=0x00FF), got 0x{inner_code:04X}"
+                )));
+            }
+            Ok(0x4000 | (u16::from(layer) << 8) | inner_code)
+        }
+        "LCTL" | "C" => apply_mod_mask(0x01, inner, func),
+        "LSFT" | "S" => apply_mod_mask(0x02, inner, func),
+        "LALT" | "A" | "LOPT" => apply_mod_mask(0x04, inner, func),
+        "LGUI" | "G" | "LCMD" | "LWIN" => apply_mod_mask(0x08, inner, func),
+        "RCTL" => apply_mod_mask(0x11, inner, func),
+        "RSFT" => apply_mod_mask(0x12, inner, func),
+        "RALT" | "ALGR" | "ROPT" => apply_mod_mask(0x14, inner, func),
+        "RGUI" | "RCMD" | "RWIN" => apply_mod_mask(0x18, inner, func),
+        "C_S" | "RCS" => apply_mod_mask(0x03, inner, func),
+        "LCA" => apply_mod_mask(0x05, inner, func),
+        "LSA" => apply_mod_mask(0x06, inner, func),
+        "SGUI" => apply_mod_mask(0x0A, inner, func),
+        "MEH" => apply_mod_mask(0x07, inner, func),
+        "HYPR" => apply_mod_mask(0x0F, inner, func),
+        "LCTL_T" | "CTL_T" => build_mod_tap(0x01, inner, func),
+        "LSFT_T" | "SFT_T" => build_mod_tap(0x02, inner, func),
+        "LALT_T" | "ALT_T" => build_mod_tap(0x04, inner, func),
+        "LGUI_T" | "GUI_T" | "CMD_T" | "WIN_T" => build_mod_tap(0x08, inner, func),
+        "RCTL_T" => build_mod_tap(0x11, inner, func),
+        "RSFT_T" => build_mod_tap(0x12, inner, func),
+        "RALT_T" => build_mod_tap(0x14, inner, func),
+        "RGUI_T" => build_mod_tap(0x18, inner, func),
+        "MEH_T" => build_mod_tap(0x07, inner, func),
+        "ALL_T" => build_mod_tap(0x0F, inner, func),
+        "MT" => {
+            let (mask_str, kc_str) = split_two_args(inner, "MT")?;
+            let mask = parse_mod_bits(mask_str)?;
+            build_mod_tap(mask, kc_str, "MT")
+        }
+        "OSM" => {
+            let mask = parse_mod_bits(inner)?;
+            Ok(0x5500 | u16::from(mask & 0x1F))
+        }
+        _ => Err(VialError::InvalidKeycode(format!(
+            "Unsupported keycode macro '{func}(...)'"
+        ))),
+    }
+}
+
+fn parse_layer_key(base: u16, inner: &str, name: &str) -> Result<u16, VialError> {
+    let layer = parse_number_u8(inner, name)?;
+    if layer > 31 {
+        return Err(VialError::InvalidKeycode(format!(
+            "{name} layer must be 0..=31, got {layer}"
+        )));
+    }
+    Ok(base + u16::from(layer))
+}
+
+fn apply_mod_mask(mod_bits: u8, inner: &str, func: &str) -> Result<u16, VialError> {
+    let inner_code = parse_keycode(inner)?;
+    // Allow nesting modifier wrappers such as LCTL(LSFT(KC_C))
+    if inner_code > 0x1FFF {
+        return Err(VialError::InvalidKeycode(format!(
+            "{func} cannot wrap keycode 0x{inner_code:04X}"
+        )));
+    }
+    let existing_mods = ((inner_code >> 8) & 0x1F) as u8;
+    let base_key = inner_code & 0x00FF;
+    let combined = existing_mods | mod_bits;
+    Ok((u16::from(combined) << 8) | base_key)
+}
+
+fn build_mod_tap(mod_bits: u8, inner: &str, func: &str) -> Result<u16, VialError> {
+    let inner_code = parse_keycode(inner)?;
+    if inner_code > 0x00FF {
+        return Err(VialError::InvalidKeycode(format!(
+            "{func} inner keycode must be basic (0x0000..=0x00FF), got 0x{inner_code:04X}"
+        )));
+    }
+    Ok(0x2000 | (u16::from(mod_bits & 0x1F) << 8) | inner_code)
+}
+
+fn split_two_args<'a>(inner: &'a str, name: &str) -> Result<(&'a str, &'a str), VialError> {
+    let (first, second) = inner
+        .split_once(',')
+        .ok_or_else(|| VialError::InvalidKeycode(format!("{name} requires two arguments")))?;
+    Ok((first.trim(), second.trim()))
+}
+
+fn parse_number_u8(text: &str, context: &str) -> Result<u8, VialError> {
+    let t = text.trim();
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u8::from_str_radix(hex, 16)
+            .map_err(|_| VialError::InvalidKeycode(format!("Invalid hex value for {context}: {t}")))
+    } else {
+        t.parse::<u8>()
+            .map_err(|_| VialError::InvalidKeycode(format!("Invalid number for {context}: {t}")))
+    }
+}
+
+fn parse_mod_bits(expr: &str) -> Result<u8, VialError> {
+    let mut mask = 0u8;
+    for part in expr.split('|') {
+        let token = part.trim().to_ascii_uppercase();
+        let bit = match token.as_str() {
+            "MOD_LCTL" | "LCTL" => 0x01,
+            "MOD_LSFT" | "LSFT" => 0x02,
+            "MOD_LALT" | "LALT" => 0x04,
+            "MOD_LGUI" | "LGUI" => 0x08,
+            "MOD_RCTL" | "RCTL" => 0x11,
+            "MOD_RSFT" | "RSFT" => 0x12,
+            "MOD_RALT" | "RALT" => 0x14,
+            "MOD_RGUI" | "RGUI" => 0x18,
+            "MOD_MEH" | "MEH" => 0x07,
+            "MOD_HYPR" | "HYPR" => 0x0F,
+            other => parse_number_u8(other, "modifier mask")?,
+        };
+        mask |= bit;
+    }
+    Ok(mask & 0x1F)
+}
+
+/// Builds the full categorized keycode palette catalog for the given keyboard layer count.
+pub fn keycode_catalog(layer_count: u8) -> Vec<KeycodeCategory> {
+    let layers = layer_count.clamp(1, 16);
+
+    let mut basic = Vec::new();
+    let mut fn_numpad = Vec::new();
+    let mut media_mouse = Vec::new();
+    let mut mods_tap = Vec::new();
+    let mut quantum = Vec::new();
+
+    for def in KEY_DEFS {
+        let entry = KeycodeEntry {
+            code: def.code,
+            qmk_id: def.qmk_id.to_string(),
+            label: def.label.to_string(),
+            mac_label: def.mac_label.map(str::to_string),
+            category: def.category.to_string(),
+            aliases: def.aliases.iter().map(|s| (*s).to_string()).collect(),
+        };
+        match def.category {
+            "basic" => basic.push(entry),
+            "fn_numpad" => fn_numpad.push(entry),
+            "media_mouse" => media_mouse.push(entry),
+            "mods_tap" => mods_tap.push(entry),
+            "quantum" => quantum.push(entry),
+            _ => {}
+        }
+    }
+
+    for &(code, _hint) in EXTRA_MOD_TAP_CODES {
+        let decoded = decode_keycode(code);
+        mods_tap.push(KeycodeEntry {
+            code,
+            qmk_id: decoded.qmk_id,
+            label: decoded.label,
+            mac_label: None,
+            category: "mods_tap".to_string(),
+            aliases: Vec::new(),
+        });
+    }
+
+    // Dynamic layer-switching keys based on the connected keyboard's layer count.
+    let mut layer_entries = Vec::new();
+    let prefixes: &[(&str, u16)] = &[
+        ("MO", 0x5220),
+        ("TO", 0x5200),
+        ("TG", 0x5260),
+        ("DF", 0x5240),
+        ("OSL", 0x5280),
+        ("TT", 0x52C0),
+    ];
+    for &(prefix, base) in prefixes {
+        for layer in 0..layers {
+            let code = base + u16::from(layer);
+            layer_entries.push(KeycodeEntry {
+                code,
+                qmk_id: format!("{prefix}({layer})"),
+                label: format!("{prefix}({layer})"),
+                mac_label: None,
+                category: "layers".to_string(),
+                aliases: Vec::new(),
+            });
+        }
+    }
+
+    vec![
+        KeycodeCategory {
+            id: "basic".to_string(),
+            name: "Basic".to_string(),
+            keycodes: basic,
+        },
+        KeycodeCategory {
+            id: "fn_numpad".to_string(),
+            name: "Function & Numpad".to_string(),
+            keycodes: fn_numpad,
+        },
+        KeycodeCategory {
+            id: "layers".to_string(),
+            name: "Layers".to_string(),
+            keycodes: layer_entries,
+        },
+        KeycodeCategory {
+            id: "media_mouse".to_string(),
+            name: "Media & Mouse".to_string(),
+            keycodes: media_mouse,
+        },
+        KeycodeCategory {
+            id: "mods_tap".to_string(),
+            name: "Modifiers & Tap".to_string(),
+            keycodes: mods_tap,
+        },
+        KeycodeCategory {
+            id: "quantum".to_string(),
+            name: "Quantum & System".to_string(),
+            keycodes: quantum,
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -234,6 +1983,48 @@ mod tests {
         assert_eq!(decode_keycode(0x0001).label, "▽");
         assert_eq!(decode_keycode(0x5221).qmk_id, "MO(1)");
         assert_eq!(decode_keycode(0x412C).qmk_id, "LT(1, KC_SPC)");
+        assert_eq!(decode_keycode(0x0106).qmk_id, "LCTL(KC_C)");
+        assert_eq!(decode_keycode(0x212C).qmk_id, "LCTL_T(KC_SPC)");
+        assert_eq!(decode_keycode(0x5502).qmk_id, "OSM(MOD_LSFT)");
+        assert_eq!(decode_keycode(0x7C00).qmk_id, "QK_BOOT");
+        assert_eq!(decode_keycode(0x00BE).qmk_id, "KC_BRID");
+        assert_eq!(decode_keycode(0x00CD).qmk_id, "KC_MS_U");
         assert_eq!(decode_keycode(0x7E00).label, "0x7E00");
+    }
+
+    #[test]
+    fn parses_any_keycode_expressions_and_aliases() {
+        assert_eq!(parse_keycode("KC_A").unwrap(), 0x0004);
+        assert_eq!(parse_keycode("  kc_bspace ").unwrap(), 0x002A);
+        assert_eq!(parse_keycode("0x0029").unwrap(), 0x0029);
+        assert_eq!(parse_keycode("41").unwrap(), 41);
+        assert_eq!(parse_keycode("MO(2)").unwrap(), 0x5222);
+        assert_eq!(parse_keycode("LT(1, KC_SPC)").unwrap(), 0x412C);
+        assert_eq!(parse_keycode("LCTL(KC_C)").unwrap(), 0x0106);
+        assert_eq!(parse_keycode("LCTL(LSFT(KC_C))").unwrap(), 0x0306);
+        assert_eq!(parse_keycode("LCTL_T(KC_SPC)").unwrap(), 0x212C);
+        assert_eq!(parse_keycode("OSM(MOD_LSFT)").unwrap(), 0x5502);
+        assert_eq!(parse_keycode("QK_BOOT").unwrap(), 0x7C00);
+        assert_eq!(parse_keycode("RESET").unwrap(), 0x7C00);
+        assert_eq!(parse_keycode("_______").unwrap(), 0x0001);
+        assert_eq!(parse_keycode("XXXXXXX").unwrap(), 0x0000);
+        assert!(parse_keycode("KC_DOES_NOT_EXIST").is_err());
+        assert!(parse_keycode("").is_err());
+        assert!(parse_keycode("LT(20, KC_SPC)").is_err());
+    }
+
+    #[test]
+    fn catalog_contains_expected_categories_and_mac_labels() {
+        let cats = keycode_catalog(4);
+        assert_eq!(cats.len(), 6);
+        let mods = cats.iter().find(|c| c.id == "mods_tap").unwrap();
+        let gui = mods
+            .keycodes
+            .iter()
+            .find(|k| k.qmk_id == "KC_LGUI")
+            .unwrap();
+        assert_eq!(gui.mac_label.as_deref(), Some("⌘ Cmd"));
+        let layers = cats.iter().find(|c| c.id == "layers").unwrap();
+        assert_eq!(layers.keycodes.len(), 6 * 4);
     }
 }

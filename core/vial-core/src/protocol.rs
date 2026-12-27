@@ -7,6 +7,8 @@
 //!   is **little-endian**.
 //! - Encoder keycodes returned by `CMD_VIAL_GET_ENCODER` are **big-endian**.
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::VialError;
 
 /// Every VIA/Vial raw HID message is always 32 bytes long.
@@ -40,6 +42,9 @@ pub const MAX_MATRIX_DIM: usize = 64;
 /// Safety cap on layer count so malformed firmware replies cannot stall or exhaust memory.
 pub const MAX_LAYERS: usize = 32;
 
+/// Safety cap on `.vil` backup files (2 MiB).
+pub const MAX_VIL_FILE_BYTES: usize = 2 * 1024 * 1024;
+
 // --- Standard VIA command bytes ---
 pub const CMD_VIA_GET_PROTOCOL_VERSION: u8 = 0x01;
 pub const CMD_VIA_GET_KEYBOARD_VALUE: u8 = 0x02;
@@ -51,6 +56,8 @@ pub const CMD_VIA_KEYMAP_GET_BUFFER: u8 = 0x12;
 
 /// Sub-command for `CMD_VIA_GET_KEYBOARD_VALUE` / `CMD_VIA_SET_KEYBOARD_VALUE`.
 pub const VIA_LAYOUT_OPTIONS: u8 = 0x02;
+/// Sub-command for `CMD_VIA_GET_KEYBOARD_VALUE` to read live pressed switch matrix bits.
+pub const VIA_SWITCH_MATRIX_STATE: u8 = 0x03;
 
 // --- Vial prefix and sub-command bytes ---
 pub const CMD_VIA_VIAL_PREFIX: u8 = 0xFE;
@@ -58,7 +65,11 @@ pub const CMD_VIAL_GET_KEYBOARD_ID: u8 = 0x00;
 pub const CMD_VIAL_GET_SIZE: u8 = 0x01;
 pub const CMD_VIAL_GET_DEFINITION: u8 = 0x02;
 pub const CMD_VIAL_GET_ENCODER: u8 = 0x03;
+pub const CMD_VIAL_SET_ENCODER: u8 = 0x04;
 pub const CMD_VIAL_GET_UNLOCK_STATUS: u8 = 0x05;
+pub const CMD_VIAL_UNLOCK_START: u8 = 0x06;
+pub const CMD_VIAL_UNLOCK_POLL: u8 = 0x07;
+pub const CMD_VIAL_LOCK: u8 = 0x08;
 
 /// Number of unlock key slots included in the `CMD_VIAL_GET_UNLOCK_STATUS` reply.
 pub const UNLOCK_KEY_SLOTS: usize = 15;
@@ -136,19 +147,60 @@ pub fn parse_via_keymap_chunk(resp: &[u8; MSG_LEN], size: usize) -> Result<&[u8]
     Ok(&resp[4..4 + size])
 }
 
+pub fn build_via_set_keycode(layer: u8, row: u8, col: u8, keycode: u16) -> [u8; MSG_LEN] {
+    let kc = keycode.to_be_bytes();
+    packet_with(&[CMD_VIA_SET_KEYCODE, layer, row, col, kc[0], kc[1]])
+}
+
 pub fn build_vial_get_encoder(layer: u8, index: u8) -> [u8; MSG_LEN] {
     packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_GET_ENCODER, layer, index])
 }
 
-/// Returns `(clockwise_keycode, counter_clockwise_keycode)` (big-endian).
-pub fn parse_vial_encoder(resp: &[u8; MSG_LEN]) -> (u16, u16) {
-    let cw = u16::from_be_bytes([resp[0], resp[1]]);
-    let ccw = u16::from_be_bytes([resp[2], resp[3]]);
-    (cw, ccw)
+/// Raw encoder keycodes returned by `CMD_VIAL_GET_ENCODER` (both big-endian).
+/// Matches `vial-qmk` (`quantum/vial.c`): `dir 0` (CCW) is bytes `0..2`, `dir 1` (CW) is bytes `2..4`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncoderRaw {
+    pub counter_clockwise: u16,
+    pub clockwise: u16,
+}
+
+pub fn parse_vial_encoder(resp: &[u8; MSG_LEN]) -> EncoderRaw {
+    let counter_clockwise = u16::from_be_bytes([resp[0], resp[1]]);
+    let clockwise = u16::from_be_bytes([resp[2], resp[3]]);
+    EncoderRaw {
+        counter_clockwise,
+        clockwise,
+    }
+}
+
+/// Sets one direction of a rotary encoder (`dir`: `0 = CCW`, `1 = CW`, big-endian keycode).
+pub fn build_vial_set_encoder(layer: u8, index: u8, dir: u8, keycode: u16) -> [u8; MSG_LEN] {
+    let kc = keycode.to_be_bytes();
+    packet_with(&[
+        CMD_VIA_VIAL_PREFIX,
+        CMD_VIAL_SET_ENCODER,
+        layer,
+        index,
+        dir,
+        kc[0],
+        kc[1],
+    ])
 }
 
 pub fn build_vial_get_unlock_status() -> [u8; MSG_LEN] {
     packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_GET_UNLOCK_STATUS])
+}
+
+pub fn build_vial_unlock_start() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_UNLOCK_START])
+}
+
+pub fn build_vial_unlock_poll() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_UNLOCK_POLL])
+}
+
+pub fn build_vial_lock() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_LOCK])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +208,14 @@ pub struct UnlockStatus {
     pub unlocked: bool,
     pub unlock_in_progress: bool,
     pub unlock_keys: Vec<(u8, u8)>,
+}
+
+/// Reply returned by `CMD_VIAL_UNLOCK_POLL`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlockPollResult {
+    pub unlocked: bool,
+    pub unlock_in_progress: bool,
+    pub counter: u8,
 }
 
 pub fn parse_vial_unlock_status(resp: &[u8; MSG_LEN]) -> UnlockStatus {
@@ -176,12 +236,76 @@ pub fn parse_vial_unlock_status(resp: &[u8; MSG_LEN]) -> UnlockStatus {
     }
 }
 
+pub fn parse_vial_unlock_poll(resp: &[u8; MSG_LEN]) -> UnlockPollResult {
+    UnlockPollResult {
+        unlocked: resp[0] != 0,
+        unlock_in_progress: resp[1] != 0,
+        counter: resp[2],
+    }
+}
+
 pub fn build_via_get_layout_options() -> [u8; MSG_LEN] {
     packet_with(&[CMD_VIA_GET_KEYBOARD_VALUE, VIA_LAYOUT_OPTIONS])
 }
 
+pub fn build_via_set_layout_options(options: u32) -> [u8; MSG_LEN] {
+    let b = options.to_be_bytes();
+    packet_with(&[
+        CMD_VIA_SET_KEYBOARD_VALUE,
+        VIA_LAYOUT_OPTIONS,
+        b[0],
+        b[1],
+        b[2],
+        b[3],
+    ])
+}
+
 pub fn parse_via_layout_options(resp: &[u8; MSG_LEN]) -> u32 {
     u32::from_be_bytes([resp[2], resp[3], resp[4], resp[5]])
+}
+
+/// Builds a `VIA_SWITCH_MATRIX_STATE` request.
+/// VIA protocol v9 ignores byte 2 (`row_offset`), while v12+ uses it to page large matrices.
+pub fn build_via_get_matrix_state(row_offset: u8) -> [u8; MSG_LEN] {
+    packet_with(&[
+        CMD_VIA_GET_KEYBOARD_VALUE,
+        VIA_SWITCH_MATRIX_STATE,
+        row_offset,
+    ])
+}
+
+/// Unpacks big-endian row bitmasks from a `VIA_SWITCH_MATRIX_STATE` reply.
+///
+/// Within each row slice, column `0` is the least-significant bit of the last byte.
+pub fn parse_via_matrix_state(
+    resp: &[u8; MSG_LEN],
+    start_byte: usize,
+    rows_in_chunk: usize,
+    cols: usize,
+) -> Vec<Vec<bool>> {
+    let row_bytes = cols.div_ceil(8);
+    let mut rows = Vec::with_capacity(rows_in_chunk);
+    if row_bytes == 0 {
+        return rows;
+    }
+
+    for r in 0..rows_in_chunk {
+        let row_start = start_byte + r * row_bytes;
+        let row_end = row_start + row_bytes;
+        if row_end > MSG_LEN {
+            break;
+        }
+        let slice = &resp[row_start..row_end];
+        let mut row_state = Vec::with_capacity(cols);
+        for c in 0..cols {
+            let byte_idx = row_bytes - 1 - (c / 8);
+            let bit = c % 8;
+            row_state.push(((slice[byte_idx] >> bit) & 1) != 0);
+        }
+        rows.push(row_state);
+    }
+
+    rows
 }
 
 #[cfg(test)]
@@ -231,11 +355,20 @@ mod tests {
     }
 
     #[test]
-    fn encoder_keycodes_are_big_endian() {
+    fn encoder_keycodes_are_big_endian_ccw_then_cw() {
         let mut resp = [0u8; MSG_LEN];
-        resp[0..2].copy_from_slice(&0x0080u16.to_be_bytes());
-        resp[2..4].copy_from_slice(&0x0081u16.to_be_bytes());
-        assert_eq!(parse_vial_encoder(&resp), (0x0080, 0x0081));
+        resp[0..2].copy_from_slice(&0x00AAu16.to_be_bytes()); // CCW (dir 0)
+        resp[2..4].copy_from_slice(&0x00A9u16.to_be_bytes()); // CW (dir 1)
+        assert_eq!(
+            parse_vial_encoder(&resp),
+            EncoderRaw {
+                counter_clockwise: 0x00AA,
+                clockwise: 0x00A9
+            }
+        );
+
+        let set_pkt = build_vial_set_encoder(1, 0, 1, 0x00AB);
+        assert_eq!(&set_pkt[0..7], &[0xFE, 0x04, 1, 0, 1, 0x00, 0xAB]);
     }
 
     #[test]
@@ -254,9 +387,69 @@ mod tests {
     }
 
     #[test]
+    fn set_keycode_unlock_poll_and_lock_packets() {
+        let kc_pkt = build_via_set_keycode(2, 1, 3, 0x5221);
+        assert_eq!(&kc_pkt[0..6], &[0x05, 2, 1, 3, 0x52, 0x21]);
+
+        let start = build_vial_unlock_start();
+        assert_eq!(&start[0..2], &[0xFE, 0x06]);
+
+        let poll = build_vial_unlock_poll();
+        assert_eq!(&poll[0..2], &[0xFE, 0x07]);
+
+        let mut poll_resp = [0u8; MSG_LEN];
+        poll_resp[0] = 0;
+        poll_resp[1] = 1;
+        poll_resp[2] = 12;
+        assert_eq!(
+            parse_vial_unlock_poll(&poll_resp),
+            UnlockPollResult {
+                unlocked: false,
+                unlock_in_progress: true,
+                counter: 12,
+            }
+        );
+
+        let lock = build_vial_lock();
+        assert_eq!(&lock[0..2], &[0xFE, 0x08]);
+    }
+
+    #[test]
     fn layout_options_is_big_endian() {
         let mut resp = [0u8; MSG_LEN];
         resp[2..6].copy_from_slice(&0x0000_0005u32.to_be_bytes());
         assert_eq!(parse_via_layout_options(&resp), 5);
+
+        let pkt = build_via_set_layout_options(0x0102_0304);
+        assert_eq!(&pkt[0..6], &[0x03, 0x02, 0x01, 0x02, 0x03, 0x04]);
+    }
+
+    #[test]
+    fn matrix_state_unpacks_single_and_multi_byte_rows() {
+        let req = build_via_get_matrix_state(2);
+        assert_eq!(&req[0..3], &[0x02, 0x03, 2]);
+
+        // 5 columns -> 1 byte per row
+        let mut resp = [0u8; MSG_LEN];
+        resp[2] = 0b0001_0001; // cols 0 and 4
+        resp[3] = 0b0000_0100; // col 2
+        let rows = parse_via_matrix_state(&resp, 2, 2, 5);
+        assert_eq!(
+            rows,
+            vec![
+                vec![true, false, false, false, true],
+                vec![false, false, true, false, false],
+            ]
+        );
+
+        // 10 columns -> 2 bytes per row (big-endian: high byte first, low byte second)
+        let mut wide_resp = [0u8; MSG_LEN];
+        wide_resp[3] = 0b0000_0010; // col 9
+        wide_resp[4] = 0b0000_0001; // col 0
+        let wide_rows = parse_via_matrix_state(&wide_resp, 3, 1, 10);
+        assert_eq!(wide_rows.len(), 1);
+        assert!(wide_rows[0][0]);
+        assert!(wide_rows[0][9]);
+        assert_eq!(wide_rows[0].iter().filter(|&&b| b).count(), 2);
     }
 }

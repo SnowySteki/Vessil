@@ -6,12 +6,19 @@
 //!
 //! Callers must free every returned string using [`vial_free_string`].
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
-use vial_core::{inspect_keyboard, list_vial_devices, MockVialKeyboard, RealHidTransport};
+use vial_core::{
+    apply_vil_backup, inspect_keyboard, keycode_catalog, list_vial_devices, load_vil_file,
+    parse_keycode, save_vil_file_atomic, KeyboardSnapshot, MockVialKeyboard, RealHidTransport,
+    RestoreSummary, VialError, VialKeyboard,
+};
 
 #[derive(Serialize)]
 struct FfiResponse<T: Serialize> {
@@ -20,6 +27,159 @@ struct FfiResponse<T: Serialize> {
     data: Option<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SessionOpenResult {
+    session_id: u64,
+    snapshot: KeyboardSnapshot,
+}
+
+#[derive(Serialize)]
+struct LoadVilResult {
+    summary: RestoreSummary,
+    snapshot: KeyboardSnapshot,
+}
+
+enum Session {
+    Mock(VialKeyboard<MockVialKeyboard>),
+    Real(VialKeyboard<RealHidTransport>),
+}
+
+impl Session {
+    fn snapshot(&self) -> &KeyboardSnapshot {
+        match self {
+            Session::Mock(kb) => kb.snapshot(),
+            Session::Real(kb) => kb.snapshot(),
+        }
+    }
+
+    fn set_keycode(
+        &mut self,
+        layer: u8,
+        row: u8,
+        col: u8,
+        keycode: u16,
+    ) -> Result<vial_core::KeycodeLabel, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_keycode(layer, row, col, keycode),
+            Session::Real(kb) => kb.set_keycode(layer, row, col, keycode),
+        }
+    }
+
+    fn set_encoder(
+        &mut self,
+        layer: u8,
+        encoder_index: u8,
+        dir: u8,
+        keycode: u16,
+    ) -> Result<vial_core::EncoderBinding, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_encoder(layer, encoder_index, dir, keycode),
+            Session::Real(kb) => kb.set_encoder(layer, encoder_index, dir, keycode),
+        }
+    }
+
+    fn set_layout_options(&mut self, value: u32) -> Result<u32, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_layout_options(value),
+            Session::Real(kb) => kb.set_layout_options(value),
+        }
+    }
+
+    fn unlock_start(&mut self) -> Result<vial_core::UnlockPollResult, VialError> {
+        match self {
+            Session::Mock(kb) => kb.unlock_start(),
+            Session::Real(kb) => kb.unlock_start(),
+        }
+    }
+
+    fn unlock_poll(&mut self) -> Result<vial_core::UnlockPollResult, VialError> {
+        match self {
+            Session::Mock(kb) => kb.unlock_poll(),
+            Session::Real(kb) => kb.unlock_poll(),
+        }
+    }
+
+    fn lock(&mut self) -> Result<(), VialError> {
+        match self {
+            Session::Mock(kb) => kb.lock(),
+            Session::Real(kb) => kb.lock(),
+        }
+    }
+
+    fn poll_matrix(&mut self) -> Result<Vec<Vec<bool>>, VialError> {
+        match self {
+            Session::Mock(kb) => kb.poll_matrix(),
+            Session::Real(kb) => kb.poll_matrix(),
+        }
+    }
+
+    fn save_vil(&self, path: &Path) -> Result<(), VialError> {
+        save_vil_file_atomic(self.snapshot(), path)
+    }
+
+    fn load_vil(&mut self, path: &Path, ignore_uid: bool) -> Result<LoadVilResult, VialError> {
+        let backup = load_vil_file(path)?;
+        let summary = match self {
+            Session::Mock(kb) => apply_vil_backup(kb, &backup, ignore_uid)?,
+            Session::Real(kb) => apply_vil_backup(kb, &backup, ignore_uid)?,
+        };
+        Ok(LoadVilResult {
+            summary,
+            snapshot: self.snapshot().clone(),
+        })
+    }
+}
+
+struct SessionRegistry {
+    next_id: u64,
+    sessions: HashMap<u64, Session>,
+}
+
+impl SessionRegistry {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            sessions: HashMap::new(),
+        }
+    }
+
+    fn insert(&mut self, session: Session) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.sessions.insert(id, session);
+        id
+    }
+}
+
+fn registry() -> &'static Mutex<SessionRegistry> {
+    static REGISTRY: OnceLock<Mutex<SessionRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(SessionRegistry::new()))
+}
+
+fn with_session<T, F>(session_id: u64, f: F) -> Result<T, VialError>
+where
+    F: FnOnce(&mut Session) -> Result<T, VialError>,
+{
+    let mut reg = registry()
+        .lock()
+        .map_err(|_| VialError::Protocol("Session registry lock was poisoned".into()))?;
+    let session = reg
+        .sessions
+        .get_mut(&session_id)
+        .ok_or_else(|| VialError::DeviceNotFound(format!("Session {session_id} is not open")))?;
+    f(session)
+}
+
+unsafe fn read_c_str(ptr: *const c_char, name: &str) -> Result<String, VialError> {
+    if ptr.is_null() {
+        return Err(VialError::Protocol(format!("{name} pointer was null")));
+    }
+    CStr::from_ptr(ptr)
+        .to_str()
+        .map(str::to_string)
+        .map_err(|_| VialError::Protocol(format!("{name} was not valid UTF-8")))
 }
 
 fn ok_json<T: Serialize>(value: T) -> *mut c_char {
@@ -96,19 +256,280 @@ pub extern "C" fn vial_inspect_mock_json() -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn vial_inspect_device_by_path_json(path: *const c_char) -> *mut c_char {
     guarded(|| {
-        if path.is_null() {
-            return err_json("Device path pointer was null");
-        }
-        let path_str = match CStr::from_ptr(path).to_str() {
+        let path_str = match read_c_str(path, "Device path") {
             Ok(s) => s,
-            Err(_) => return err_json("Device path was not valid UTF-8"),
+            Err(e) => return err_json(e.to_string()),
         };
-        let mut transport = match RealHidTransport::open_path(path_str) {
+        let mut transport = match RealHidTransport::open_path(&path_str) {
             Ok(t) => t,
             Err(e) => return err_json(e.to_string()),
         };
         match inspect_keyboard(&mut transport) {
             Ok(snapshot) => ok_json(snapshot),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Opens a stateful session for the built-in virtual keyboard.
+#[no_mangle]
+pub extern "C" fn vial_open_mock_json() -> *mut c_char {
+    guarded(|| {
+        let kb = match VialKeyboard::open(MockVialKeyboard::new()) {
+            Ok(k) => k,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let snapshot = kb.snapshot().clone();
+        let mut reg = match registry().lock() {
+            Ok(r) => r,
+            Err(_) => return err_json("Session registry lock was poisoned"),
+        };
+        let session_id = reg.insert(Session::Mock(kb));
+        ok_json(SessionOpenResult {
+            session_id,
+            snapshot,
+        })
+    })
+}
+
+/// Opens a stateful session for a real connected keyboard by OS device path.
+///
+/// # Safety
+/// `path` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_open_device_json(path: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let path_str = match read_c_str(path, "Device path") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let transport = match RealHidTransport::open_path(&path_str) {
+            Ok(t) => t,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let kb = match VialKeyboard::open(transport) {
+            Ok(k) => k,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let snapshot = kb.snapshot().clone();
+        let mut reg = match registry().lock() {
+            Ok(r) => r,
+            Err(_) => return err_json("Session registry lock was poisoned"),
+        };
+        let session_id = reg.insert(Session::Real(kb));
+        ok_json(SessionOpenResult {
+            session_id,
+            snapshot,
+        })
+    })
+}
+
+/// Closes a single keyboard session and releases its HID handle.
+#[no_mangle]
+pub extern "C" fn vial_close_session_json(session_id: u64) -> *mut c_char {
+    guarded(|| {
+        let mut reg = match registry().lock() {
+            Ok(r) => r,
+            Err(_) => return err_json("Session registry lock was poisoned"),
+        };
+        let removed = reg.sessions.remove(&session_id).is_some();
+        ok_json(removed)
+    })
+}
+
+/// Closes all open keyboard sessions (call on app exit to release all HID handles).
+#[no_mangle]
+pub extern "C" fn vial_close_all_sessions_json() -> *mut c_char {
+    guarded(|| {
+        let mut reg = match registry().lock() {
+            Ok(r) => r,
+            Err(_) => return err_json("Session registry lock was poisoned"),
+        };
+        let count = reg.sessions.len();
+        reg.sessions.clear();
+        ok_json(count)
+    })
+}
+
+/// Returns the latest cached snapshot for an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_snapshot_json(session_id: u64) -> *mut c_char {
+    guarded(
+        || match with_session(session_id, |s| Ok(s.snapshot().clone())) {
+            Ok(snapshot) => ok_json(snapshot),
+            Err(e) => err_json(e.to_string()),
+        },
+    )
+}
+
+/// Writes a keycode at `(layer, row, col)` on an open session and returns its decoded label.
+#[no_mangle]
+pub extern "C" fn vial_session_set_keycode_json(
+    session_id: u64,
+    layer: u8,
+    row: u8,
+    col: u8,
+    keycode: u16,
+) -> *mut c_char {
+    guarded(
+        || match with_session(session_id, |s| s.set_keycode(layer, row, col, keycode)) {
+            Ok(label) => ok_json(label),
+            Err(e) => err_json(e.to_string()),
+        },
+    )
+}
+
+/// Writes one rotary encoder direction (`dir`: `0 = CCW`, `1 = CW`) on an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_set_encoder_json(
+    session_id: u64,
+    layer: u8,
+    encoder_index: u8,
+    dir: u8,
+    keycode: u16,
+) -> *mut c_char {
+    guarded(|| {
+        match with_session(session_id, |s| {
+            s.set_encoder(layer, encoder_index, dir, keycode)
+        }) {
+            Ok(binding) => ok_json(binding),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Writes the packed physical layout options bitfield on an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_set_layout_options_json(session_id: u64, value: u32) -> *mut c_char {
+    guarded(
+        || match with_session(session_id, |s| s.set_layout_options(value)) {
+            Ok(val) => ok_json(val),
+            Err(e) => err_json(e.to_string()),
+        },
+    )
+}
+
+/// Starts the Vial security unlock sequence and returns the initial poll result.
+#[no_mangle]
+pub extern "C" fn vial_session_unlock_start_json(session_id: u64) -> *mut c_char {
+    guarded(|| match with_session(session_id, Session::unlock_start) {
+        Ok(poll) => ok_json(poll),
+        Err(e) => err_json(e.to_string()),
+    })
+}
+
+/// Polls the Vial security unlock countdown on an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_unlock_poll_json(session_id: u64) -> *mut c_char {
+    guarded(|| match with_session(session_id, Session::unlock_poll) {
+        Ok(poll) => ok_json(poll),
+        Err(e) => err_json(e.to_string()),
+    })
+}
+
+/// Re-locks the keyboard on an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_lock_json(session_id: u64) -> *mut c_char {
+    guarded(|| match with_session(session_id, Session::lock) {
+        Ok(()) => ok_json(true),
+        Err(e) => err_json(e.to_string()),
+    })
+}
+
+/// Polls the live switch matrix state (`rows x cols` booleans) on an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_poll_matrix_json(session_id: u64) -> *mut c_char {
+    guarded(|| match with_session(session_id, Session::poll_matrix) {
+        Ok(matrix) => ok_json(matrix),
+        Err(e) => err_json(e.to_string()),
+    })
+}
+
+/// Simulates pressing or releasing a key on a virtual (mock) keyboard session.
+#[no_mangle]
+pub extern "C" fn vial_session_mock_set_matrix_key_json(
+    session_id: u64,
+    row: u8,
+    col: u8,
+    pressed: u8,
+) -> *mut c_char {
+    guarded(|| {
+        match with_session(session_id, |s| match s {
+            Session::Mock(kb) => kb.transport_mut().set_matrix_key(row, col, pressed != 0),
+            Session::Real(_) => Err(VialError::Unsupported(
+                "Simulated matrix presses are only supported on the virtual keyboard".into(),
+            )),
+        }) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Returns the categorized QMK/Vial keycode catalog for the given layer count.
+#[no_mangle]
+pub extern "C" fn vial_keycode_catalog_json(layer_count: u8) -> *mut c_char {
+    guarded(|| ok_json(keycode_catalog(layer_count)))
+}
+
+/// Parses a QMK/Vial "Any" keycode string (e.g. `KC_A`, `LCTL(KC_C)`, `0x0004`).
+///
+/// # Safety
+/// `expr` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_parse_keycode_json(expr: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let text = match read_c_str(expr, "Keycode expression") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        match parse_keycode(&text) {
+            Ok(code) => ok_json(vial_core::decode_keycode(code)),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Saves the current session's keymap to a `.vil` file using safe atomic replacement.
+///
+/// # Safety
+/// `file_path` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_save_vil_json(
+    session_id: u64,
+    file_path: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let path_str = match read_c_str(file_path, "File path") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        match with_session(session_id, |s| s.save_vil(Path::new(&path_str))) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Loads a `.vil` backup file and applies changed entries to an open keyboard session.
+///
+/// # Safety
+/// `file_path` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_load_vil_json(
+    session_id: u64,
+    file_path: *const c_char,
+    ignore_uid: u8,
+) -> *mut c_char {
+    guarded(|| {
+        let path_str = match read_c_str(file_path, "File path") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        match with_session(session_id, |s| {
+            s.load_vil(Path::new(&path_str), ignore_uid != 0)
+        }) {
+            Ok(result) => ok_json(result),
             Err(e) => err_json(e.to_string()),
         }
     })
@@ -131,21 +552,101 @@ pub unsafe extern "C" fn vial_free_string(ptr: *mut c_char) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn mock_ffi_returns_ok_json_and_frees_cleanly() {
-        let ptr = vial_inspect_mock_json();
+    fn take_json(ptr: *mut c_char) -> serde_json::Value {
         assert!(!ptr.is_null());
-
         let text = unsafe { CStr::from_ptr(ptr) }
             .to_str()
             .expect("valid UTF-8")
             .to_string();
         unsafe { vial_free_string(ptr) };
+        serde_json::from_str(&text).expect("valid JSON")
+    }
 
-        let value: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    #[test]
+    fn mock_ffi_returns_ok_json_and_frees_cleanly() {
+        let value = take_json(vial_inspect_mock_json());
         assert_eq!(value["ok"], true);
         assert_eq!(value["data"]["name"], "Vial-NewUI Virtual 4x5");
         assert_eq!(value["data"]["layers"], 2);
+    }
+
+    #[test]
+    fn session_edit_unlock_matrix_backup_and_close_flow() {
+        let open = take_json(vial_open_mock_json());
+        assert_eq!(open["ok"], true);
+        let sid = open["data"]["session_id"].as_u64().expect("session_id");
+
+        // Keycode catalog + Any parser
+        let catalog = take_json(vial_keycode_catalog_json(4));
+        assert_eq!(catalog["ok"], true);
+        assert_eq!(catalog["data"].as_array().unwrap().len(), 6);
+
+        let expr = CString::new("LCTL(KC_C)").unwrap();
+        let parsed = take_json(unsafe { vial_parse_keycode_json(expr.as_ptr()) });
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["data"]["code"], 0x0106);
+
+        // Edit keycode, encoder, and layout options
+        let set_kc = take_json(vial_session_set_keycode_json(sid, 0, 1, 0, 0x0004));
+        assert_eq!(set_kc["ok"], true);
+        assert_eq!(set_kc["data"]["qmk_id"], "KC_A");
+
+        let set_enc = take_json(vial_session_set_encoder_json(sid, 0, 0, 1, 0x00A8));
+        assert_eq!(set_enc["ok"], true);
+        assert_eq!(set_enc["data"]["clockwise"]["qmk_id"], "KC_MUTE");
+
+        let set_opt = take_json(vial_session_set_layout_options_json(sid, 1));
+        assert_eq!(set_opt["ok"], true);
+        assert_eq!(set_opt["data"], 1);
+
+        // Unlock sequence + simulated matrix press + poll + lock
+        let mock_press = take_json(vial_session_mock_set_matrix_key_json(sid, 0, 2, 1));
+        assert_eq!(mock_press["ok"], true);
+
+        let locked_mat = take_json(vial_session_poll_matrix_json(sid));
+        assert_eq!(locked_mat["data"][0][2], false);
+
+        let start = take_json(vial_session_unlock_start_json(sid));
+        assert_eq!(start["ok"], true);
+        let mut unlocked = start["data"]["unlocked"].as_bool().unwrap_or(false);
+        for _ in 0..20 {
+            let poll = take_json(vial_session_unlock_poll_json(sid));
+            if poll["data"]["unlocked"] == true {
+                unlocked = true;
+                break;
+            }
+        }
+        assert!(unlocked);
+
+        let open_mat = take_json(vial_session_poll_matrix_json(sid));
+        assert_eq!(open_mat["data"][0][2], true);
+
+        let locked = take_json(vial_session_lock_json(sid));
+        assert_eq!(locked["ok"], true);
+
+        // Save .vil and restore onto a second mock session
+        let tmp_path =
+            std::env::temp_dir().join(format!("vial_ffi_test_{}.vil", std::process::id()));
+        let c_path = CString::new(tmp_path.to_str().unwrap()).unwrap();
+        let saved = take_json(unsafe { vial_session_save_vil_json(sid, c_path.as_ptr()) });
+        assert_eq!(saved["ok"], true);
+
+        let open2 = take_json(vial_open_mock_json());
+        let sid2 = open2["data"]["session_id"].as_u64().expect("session_id 2");
+        let loaded = take_json(unsafe { vial_session_load_vil_json(sid2, c_path.as_ptr(), 0) });
+        let _ = std::fs::remove_file(&tmp_path);
+        assert_eq!(loaded["ok"], true);
+        assert_eq!(loaded["data"]["summary"]["keys_updated"], 1);
+        assert_eq!(loaded["data"]["summary"]["encoders_updated"], 1);
+        assert_eq!(
+            loaded["data"]["snapshot"]["keymap"][0][1][0]["qmk_id"],
+            "KC_A"
+        );
+
+        // Close sessions
+        assert_eq!(take_json(vial_close_session_json(sid))["data"], true);
+        assert_eq!(take_json(vial_close_session_json(sid2))["data"], true);
+        assert_eq!(take_json(vial_session_snapshot_json(sid))["ok"], false);
     }
 
     #[test]

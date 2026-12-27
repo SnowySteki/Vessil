@@ -7,13 +7,16 @@ use crate::error::VialError;
 use crate::keycodes::{decode_keycode, KeycodeLabel};
 use crate::kle::{parse_kle_keymap, KeyGeometry};
 use crate::protocol::{
-    build_via_get_layer_count, build_via_get_layout_options, build_via_get_protocol_version,
-    build_via_keymap_get_buffer, build_vial_get_definition, build_vial_get_encoder,
-    build_vial_get_keyboard_id, build_vial_get_size, build_vial_get_unlock_status,
+    build_via_get_layer_count, build_via_get_layout_options, build_via_get_matrix_state,
+    build_via_get_protocol_version, build_via_keymap_get_buffer, build_via_set_keycode,
+    build_via_set_layout_options, build_vial_get_definition, build_vial_get_encoder,
+    build_vial_get_keyboard_id, build_vial_get_size, build_vial_get_unlock_status, build_vial_lock,
+    build_vial_set_encoder, build_vial_unlock_poll, build_vial_unlock_start,
     parse_via_keymap_chunk, parse_via_layer_count, parse_via_layout_options,
-    parse_via_protocol_version, parse_vial_encoder, parse_vial_keyboard_id, parse_vial_size,
-    parse_vial_unlock_status, BUFFER_FETCH_CHUNK, MAX_DECOMPRESSED_DEFINITION_BYTES,
-    MAX_DEFINITION_BYTES, MAX_KEYMAP_BYTES, MAX_LAYERS, MAX_MATRIX_DIM, MSG_LEN,
+    parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder, parse_vial_keyboard_id,
+    parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status, UnlockPollResult,
+    BUFFER_FETCH_CHUNK, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES, MAX_KEYMAP_BYTES,
+    MAX_LAYERS, MAX_MATRIX_DIM, MSG_LEN,
 };
 use crate::transport::HidTransport;
 
@@ -260,17 +263,17 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         keymap.push(layer_rows);
     }
 
-    // 6. Read encoder bindings for every layer and encoder
+    // 6. Read encoder bindings for every layer and encoder (dir 0 = CCW, dir 1 = CW)
     let mut encoders = Vec::with_capacity(layers);
     for layer in 0..layers {
         let mut layer_encoders = Vec::with_capacity(encoder_indices.len());
         for &enc_idx in &encoder_indices {
             let resp = transport.send_recv(&build_vial_get_encoder(layer as u8, enc_idx))?;
-            let (cw, ccw) = parse_vial_encoder(&resp);
+            let raw = parse_vial_encoder(&resp);
             layer_encoders.push(EncoderBinding {
                 encoder_index: enc_idx,
-                clockwise: decode_keycode(cw),
-                counter_clockwise: decode_keycode(ccw),
+                clockwise: decode_keycode(raw.clockwise),
+                counter_clockwise: decode_keycode(raw.counter_clockwise),
             });
         }
         encoders.push(layer_encoders);
@@ -306,6 +309,187 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         keymap,
         encoders,
     })
+}
+
+/// Stateful Vial keyboard session holding the active HID transport and cached snapshot.
+pub struct VialKeyboard<T: HidTransport> {
+    transport: T,
+    snapshot: KeyboardSnapshot,
+}
+
+impl<T: HidTransport> VialKeyboard<T> {
+    /// Opens a keyboard session and performs an initial read-only inspection.
+    pub fn open(mut transport: T) -> Result<Self, VialError> {
+        let snapshot = inspect_keyboard(&mut transport)?;
+        Ok(Self {
+            transport,
+            snapshot,
+        })
+    }
+
+    /// Returns the latest cached snapshot.
+    pub fn snapshot(&self) -> &KeyboardSnapshot {
+        &self.snapshot
+    }
+
+    /// Grants mutable access to the underlying transport (useful for mock testing).
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    /// Re-reads the full keyboard snapshot from the device.
+    pub fn reload(&mut self) -> Result<&KeyboardSnapshot, VialError> {
+        self.snapshot = inspect_keyboard(&mut self.transport)?;
+        Ok(&self.snapshot)
+    }
+
+    /// Parses `snapshot.keyboard_uid` (`"0x..."`) as a 64-bit integer.
+    pub fn keyboard_uid_u64(&self) -> Result<u64, VialError> {
+        let trimmed = self
+            .snapshot
+            .keyboard_uid
+            .strip_prefix("0x")
+            .or_else(|| self.snapshot.keyboard_uid.strip_prefix("0X"))
+            .unwrap_or(&self.snapshot.keyboard_uid);
+        u64::from_str_radix(trimmed, 16).map_err(|_| {
+            VialError::Protocol(format!(
+                "Invalid keyboard UID format: {}",
+                self.snapshot.keyboard_uid
+            ))
+        })
+    }
+
+    /// Writes a 16-bit keycode at `(layer, row, col)` and updates the cached snapshot.
+    pub fn set_keycode(
+        &mut self,
+        layer: u8,
+        row: u8,
+        col: u8,
+        keycode: u16,
+    ) -> Result<KeycodeLabel, VialError> {
+        if layer >= self.snapshot.layers || row >= self.snapshot.rows || col >= self.snapshot.cols {
+            return Err(VialError::Protocol(format!(
+                "Key position ({layer}, {row}, {col}) is out of bounds ({} layers, {}x{})",
+                self.snapshot.layers, self.snapshot.rows, self.snapshot.cols
+            )));
+        }
+
+        self.transport
+            .send_recv(&build_via_set_keycode(layer, row, col, keycode))?;
+        let label = decode_keycode(keycode);
+        self.snapshot.keymap[layer as usize][row as usize][col as usize] = label.clone();
+        Ok(label)
+    }
+
+    /// Writes one rotary encoder direction (`dir`: `0 = CCW`, `1 = CW`) and updates the cache.
+    pub fn set_encoder(
+        &mut self,
+        layer: u8,
+        encoder_index: u8,
+        dir: u8,
+        keycode: u16,
+    ) -> Result<EncoderBinding, VialError> {
+        if layer >= self.snapshot.layers {
+            return Err(VialError::Protocol(format!(
+                "Encoder layer {layer} is out of bounds ({})",
+                self.snapshot.layers
+            )));
+        }
+        if dir > 1 {
+            return Err(VialError::Protocol(format!(
+                "Encoder direction must be 0 (CCW) or 1 (CW), got {dir}"
+            )));
+        }
+
+        let binding_pos = self.snapshot.encoders[layer as usize]
+            .iter()
+            .position(|e| e.encoder_index == encoder_index)
+            .ok_or_else(|| {
+                VialError::Protocol(format!(
+                    "Encoder index {encoder_index} does not exist on this keyboard"
+                ))
+            })?;
+
+        self.transport
+            .send_recv(&build_vial_set_encoder(layer, encoder_index, dir, keycode))?;
+        let label = decode_keycode(keycode);
+        let binding = &mut self.snapshot.encoders[layer as usize][binding_pos];
+        if dir == 0 {
+            binding.counter_clockwise = label;
+        } else {
+            binding.clockwise = label;
+        }
+        Ok(binding.clone())
+    }
+
+    /// Writes the packed physical layout options bitfield and updates the cache.
+    pub fn set_layout_options(&mut self, value: u32) -> Result<u32, VialError> {
+        self.transport
+            .send_recv(&build_via_set_layout_options(value))?;
+        self.snapshot.layout_options_value = Some(value);
+        Ok(value)
+    }
+
+    /// Begins the Vial security unlock sequence and returns the first poll status.
+    pub fn unlock_start(&mut self) -> Result<UnlockPollResult, VialError> {
+        self.transport.send_recv(&build_vial_unlock_start())?;
+        self.unlock_poll()
+    }
+
+    /// Polls the Vial security unlock countdown and updates cached lock flags.
+    pub fn unlock_poll(&mut self) -> Result<UnlockPollResult, VialError> {
+        let resp = self.transport.send_recv(&build_vial_unlock_poll())?;
+        let poll = parse_vial_unlock_poll(&resp);
+        self.snapshot.unlocked = poll.unlocked;
+        self.snapshot.unlock_in_progress = poll.unlock_in_progress;
+        Ok(poll)
+    }
+
+    /// Re-locks the keyboard immediately and updates cached lock flags.
+    pub fn lock(&mut self) -> Result<(), VialError> {
+        self.transport.send_recv(&build_vial_lock())?;
+        self.snapshot.unlocked = false;
+        self.snapshot.unlock_in_progress = false;
+        Ok(())
+    }
+
+    /// Reads the live switch matrix (`rows x cols` booleans) from the keyboard.
+    ///
+    /// Supports both VIA v9 (single packet starting at byte 2) and VIA v12+ (chunked at byte 3).
+    pub fn poll_matrix(&mut self) -> Result<Vec<Vec<bool>>, VialError> {
+        let total_rows = self.snapshot.rows as usize;
+        let cols = self.snapshot.cols as usize;
+        let row_bytes = cols.div_ceil(8);
+        if row_bytes == 0 {
+            return Ok(vec![Vec::new(); total_rows]);
+        }
+
+        let mut matrix = Vec::with_capacity(total_rows);
+        if self.snapshot.via_protocol < 12 {
+            // VIA v9 returns as many rows as fit starting at byte 2 in a single packet.
+            let max_rows = ((MSG_LEN - 2) / row_bytes).min(total_rows);
+            let resp = self.transport.send_recv(&build_via_get_matrix_state(0))?;
+            matrix.extend(parse_via_matrix_state(&resp, 2, max_rows, cols));
+        } else {
+            // VIA v12+ pages rows using byte 2 as row offset and starts data at byte 3.
+            let rows_per_packet = (28 / row_bytes).max(1);
+            let mut row_offset = 0usize;
+            while row_offset < total_rows {
+                let take = (total_rows - row_offset).min(rows_per_packet);
+                let resp = self
+                    .transport
+                    .send_recv(&build_via_get_matrix_state(row_offset as u8))?;
+                matrix.extend(parse_via_matrix_state(&resp, 3, take, cols));
+                row_offset += take;
+            }
+        }
+
+        // Pad any missing trailing rows so callers always receive exact rows x cols dimensions.
+        while matrix.len() < total_rows {
+            matrix.push(vec![false; cols]);
+        }
+        Ok(matrix)
+    }
 }
 
 fn parse_layout_options(definition: &Value) -> Vec<LayoutOption> {
@@ -421,5 +605,67 @@ mod tests {
         assert_eq!(snap.encoders[0].len(), 1);
         assert_eq!(snap.encoders[0][0].clockwise.qmk_id, "KC_VOLU");
         assert_eq!(snap.encoders[0][0].counter_clockwise.qmk_id, "KC_VOLD");
+    }
+
+    #[test]
+    fn vial_keyboard_edit_unlock_matrix_and_lock_flow() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+
+        // Edit keycode, encoder (CCW and CW), and layout options
+        let updated = kb.set_keycode(0, 1, 0, 0x0004).expect("set keycode");
+        assert_eq!(updated.qmk_id, "KC_A");
+        assert_eq!(kb.snapshot().keymap[0][1][0].qmk_id, "KC_A");
+
+        let enc = kb.set_encoder(0, 0, 0, 0x00A8).expect("set ccw encoder");
+        assert_eq!(enc.counter_clockwise.qmk_id, "KC_MUTE");
+        let enc_cw = kb.set_encoder(0, 0, 1, 0x00AE).expect("set cw encoder");
+        assert_eq!(enc_cw.clockwise.qmk_id, "KC_MPLY");
+
+        assert_eq!(kb.set_layout_options(1).expect("set layout opts"), 1);
+        assert_eq!(kb.snapshot().layout_options_value, Some(1));
+
+        // Matrix returns all false while locked
+        kb.transport_mut()
+            .set_matrix_key(1, 2, true)
+            .expect("set mock matrix");
+        let locked_matrix = kb.poll_matrix().expect("poll locked matrix");
+        assert!(!locked_matrix[1][2]);
+
+        // Unlock sequence counts down and unlocks
+        let first = kb.unlock_start().expect("unlock start");
+        assert!(!first.unlocked);
+        assert!(first.unlock_in_progress);
+
+        let mut unlocked = first.unlocked;
+        for _ in 0..20 {
+            let poll = kb.unlock_poll().expect("unlock poll");
+            if poll.unlocked {
+                unlocked = true;
+                break;
+            }
+        }
+        assert!(unlocked);
+        assert!(kb.snapshot().unlocked);
+
+        // Matrix now reflects simulated pressed switch
+        let unlocked_matrix = kb.poll_matrix().expect("poll unlocked matrix");
+        assert!(unlocked_matrix[1][2]);
+        assert!(!unlocked_matrix[0][0]);
+
+        // Re-lock hides matrix again
+        kb.lock().expect("lock");
+        assert!(!kb.snapshot().unlocked);
+        let relocked_matrix = kb.poll_matrix().expect("poll relocked matrix");
+        assert!(!relocked_matrix[1][2]);
+
+        // Reload confirms persisted edits in mock transport
+        kb.reload().expect("reload");
+        assert_eq!(kb.snapshot().keymap[0][1][0].qmk_id, "KC_A");
+        assert_eq!(
+            kb.snapshot().encoders[0][0].counter_clockwise.qmk_id,
+            "KC_MUTE"
+        );
+        assert_eq!(kb.snapshot().encoders[0][0].clockwise.qmk_id, "KC_MPLY");
+        assert_eq!(kb.snapshot().layout_options_value, Some(1));
     }
 }
