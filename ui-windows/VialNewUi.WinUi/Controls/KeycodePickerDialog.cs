@@ -1,7 +1,5 @@
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Native;
 
 namespace VialNewUi.WinUi.Controls;
@@ -18,7 +16,8 @@ public static class KeycodePickerDialog
         uint vialProtocol,
         bool useMacLabels,
         KeycodeLabelDto? initial,
-        bool allowClear = true)
+        bool allowClear = true,
+        ElementTheme requestedTheme = ElementTheme.Default)
     {
         var searchBox = new TextBox
         {
@@ -40,7 +39,7 @@ public static class KeycodePickerDialog
             Text = initial is null
                 ? "Select a keycode above or type a raw QMK code."
                 : $"Selected: {initial.QmkId} (0x{initial.Code:X4})",
-            Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray)
+            Style = ThemeStyles.Get("SecondaryTextStyle")
         };
 
         List<KeycodeEntryDto> allKeys = catalog
@@ -120,6 +119,7 @@ public static class KeycodePickerDialog
             SecondaryButtonText = allowClear ? "Clear (KC_NO)" : null,
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = requestedTheme,
             XamlRoot = xamlRoot
         };
 
@@ -130,11 +130,6 @@ public static class KeycodePickerDialog
         }
         return result == ContentDialogResult.Primary ? chosen : null;
     }
-
-    private static Brush GetBrush(string key, Windows.UI.Color fallback) =>
-        Application.Current.Resources.TryGetValue(key, out object? res) && res is Brush brush
-            ? brush
-            : new SolidColorBrush(fallback);
 
     private sealed class KeyItem(KeycodeEntryDto entry, bool useMac)
     {

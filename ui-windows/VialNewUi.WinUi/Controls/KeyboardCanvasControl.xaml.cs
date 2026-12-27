@@ -33,6 +33,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
     private int _activeLayer;
     private Dictionary<int, int> _selectedOptions = [];
     private Border? _selectedElement;
+    private Border? _hoveredElement;
     private KeyGeometryDto? _selectedGeometry;
     private bool _useMacLabels;
     private bool _matrixMode;
@@ -61,7 +62,6 @@ public sealed partial class KeyboardCanvasControl : UserControl
     public KeyboardCanvasControl()
     {
         InitializeComponent();
-        ActualThemeChanged += (_, _) => RenderKeyboard();
     }
 
     /// <summary>
@@ -163,6 +163,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
         KeyCanvas.Children.Clear();
         _keyVisuals.Clear();
         _selectedElement = null;
+        _hoveredElement = null;
 
         if (_snapshot is null || _snapshot.Keys.Count == 0)
         {
@@ -244,10 +245,8 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
             if (_highlightedKeys.Contains((row, col)))
             {
-                border.Background = GetBrush("SystemFillColorCautionBackgroundBrush");
-                border.BorderBrush = GetBrush("SystemFillColorCautionBrush");
-                border.BorderThickness = new Thickness(2);
-                text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                ApplyBorderStyle(border, "KeycapHighlightBorderStyle");
+                ApplyTextStyle(text, "PrimaryTextStyle");
                 continue;
             }
 
@@ -260,41 +259,31 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
                 if (isPressed)
                 {
-                    border.Background = GetBrush("AccentFillColorDefaultBrush");
-                    border.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
-                    border.BorderThickness = new Thickness(2);
-                    text.Foreground = GetBrush("TextOnAccentFillColorPrimaryBrush");
+                    ApplyBorderStyle(border, "KeycapPressedBorderStyle");
+                    ApplyTextStyle(text, "OnAccentTextStyle");
                 }
                 else if (_testedKeys.Contains((row, col)))
                 {
-                    border.Background = GetBrush("SystemFillColorSuccessBackgroundBrush");
-                    border.BorderBrush = GetBrush("SystemFillColorSuccessBrush");
-                    border.BorderThickness = new Thickness(2);
-                    text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                    ApplyBorderStyle(border, "KeycapTestedBorderStyle");
+                    ApplyTextStyle(text, "PrimaryTextStyle");
                 }
                 else
                 {
-                    border.Background = GetBrush("ControlFillColorDefaultBrush");
-                    border.BorderBrush = GetBrush("ControlStrokeColorDefaultBrush");
-                    border.BorderThickness = new Thickness(1);
-                    text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                    ApplyBorderStyle(border, _hoveredElement == border ? "KeycapHoverBorderStyle" : "KeycapDefaultBorderStyle");
+                    ApplyTextStyle(text, "PrimaryTextStyle");
                 }
                 continue;
             }
 
             if (_selectedElement == border)
             {
-                border.Background = GetBrush("ControlFillColorTertiaryBrush");
-                border.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
-                border.BorderThickness = new Thickness(2);
-                text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                ApplyBorderStyle(border, "KeycapSelectedBorderStyle");
+                ApplyTextStyle(text, "PrimaryTextStyle");
             }
             else
             {
-                border.Background = GetBrush("ControlFillColorDefaultBrush");
-                border.BorderBrush = GetBrush("ControlStrokeColorDefaultBrush");
-                border.BorderThickness = new Thickness(1);
-                text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                ApplyBorderStyle(border, _hoveredElement == border ? "KeycapHoverBorderStyle" : "KeycapDefaultBorderStyle");
+                ApplyTextStyle(text, "PrimaryTextStyle");
             }
         }
     }
@@ -385,9 +374,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
                 Width = secW,
                 Height = secH,
                 CornerRadius = new CornerRadius(KeyCornerRadiusPx),
-                Background = GetBrush("ControlFillColorSecondaryBrush"),
-                BorderBrush = GetBrush("ControlStrokeColorDefaultBrush"),
-                BorderThickness = new Thickness(1),
+                Style = ThemeStyles.Get("KeycapSecondaryCapBorderStyle"),
                 IsHitTestVisible = false
             };
 
@@ -407,7 +394,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Text = label,
             FontSize = fontSize,
             FontWeight = FontWeights.SemiBold,
-            Foreground = GetBrush("TextFillColorPrimaryBrush"),
+            Style = ThemeStyles.Get("PrimaryTextStyle"),
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -420,9 +407,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(KeyCornerRadiusPx),
-            Background = GetBrush("ControlFillColorDefaultBrush"),
-            BorderBrush = GetBrush("ControlStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
+            Style = ThemeStyles.Get("KeycapDefaultBorderStyle"),
             Child = textBlock
         };
 
@@ -477,7 +462,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
         {
             Text = $"E{encIdx} {directionText}",
             FontSize = 10,
-            Foreground = GetBrush("TextFillColorSecondaryBrush"),
+            Style = ThemeStyles.Get("SecondaryTextStyle"),
             HorizontalAlignment = HorizontalAlignment.Center
         });
         string keycodeDisplay = FormatDisplayLabel(keycode);
@@ -490,7 +475,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Text = keycodeDisplay,
             FontSize = keycodeDisplay.Length >= 5 ? 10 : 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = GetBrush("TextFillColorPrimaryBrush"),
+            Style = ThemeStyles.Get("PrimaryTextStyle"),
             HorizontalAlignment = HorizontalAlignment.Center
         });
 
@@ -499,9 +484,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(size / 2.0),
-            Background = GetBrush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = GetBrush("AccentFillColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
+            Style = ThemeStyles.Get("EncoderDefaultBorderStyle"),
             Child = stack
         };
 
@@ -531,25 +514,32 @@ public sealed partial class KeyboardCanvasControl : UserControl
     {
         border.PointerEntered += (_, _) =>
         {
+            _hoveredElement = border;
             if (_selectedElement != border && !IsKeyHighlighted(key))
             {
-                border.Background = GetBrush("ControlFillColorSecondaryBrush");
+                ApplyBorderStyle(
+                    border,
+                    kind == "Rotary Encoder" ? "EncoderHoverBorderStyle" : "KeycapHoverBorderStyle");
             }
         };
 
         border.PointerExited += (_, _) =>
         {
+            if (_hoveredElement == border)
+            {
+                _hoveredElement = null;
+            }
             if (_selectedElement != border)
             {
                 if (IsKeyHighlighted(key))
                 {
-                    border.Background = GetBrush("SystemFillColorCautionBackgroundBrush");
+                    ApplyBorderStyle(border, "KeycapHighlightBorderStyle");
                 }
                 else
                 {
-                    border.Background = kind == "Rotary Encoder"
-                        ? GetBrush("CardBackgroundFillColorDefaultBrush")
-                        : GetBrush("ControlFillColorDefaultBrush");
+                    ApplyBorderStyle(
+                        border,
+                        kind == "Rotary Encoder" ? "EncoderDefaultBorderStyle" : "KeycapDefaultBorderStyle");
                 }
             }
         };
@@ -561,9 +551,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
                 bool prevIsEncoder = _selectedGeometry?.EncoderIndex.HasValue == true;
                 if (prevIsEncoder)
                 {
-                    _selectedElement.Background = GetBrush("CardBackgroundFillColorDefaultBrush");
-                    _selectedElement.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
-                    _selectedElement.BorderThickness = new Thickness(1);
+                    ApplyBorderStyle(_selectedElement, "EncoderDefaultBorderStyle");
                 }
             }
 
@@ -594,9 +582,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
     private void MarkEncoderSelected(Border border)
     {
         _selectedElement = border;
-        border.Background = GetBrush("ControlFillColorTertiaryBrush");
-        border.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
-        border.BorderThickness = new Thickness(2);
+        ApplyBorderStyle(border, "EncoderSelectedBorderStyle");
     }
 
     private static void ApplyRotation(FrameworkElement element, KeyGeometryDto key, double originX, double originY)
@@ -670,12 +656,21 @@ public sealed partial class KeyboardCanvasControl : UserControl
         return new KeycodeLabelDto { Code = 0, QmkId = "KC_NO", Label = string.Empty };
     }
 
-    private Brush GetBrush(string resourceKey)
+    private static void ApplyBorderStyle(Border border, string styleKey)
     {
-        if (Application.Current.Resources.TryGetValue(resourceKey, out object? value) && value is Brush brush)
+        Style? next = ThemeStyles.Get(styleKey);
+        if (next is not null && !ReferenceEquals(border.Style, next))
         {
-            return brush;
+            border.Style = next;
         }
-        return new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    }
+
+    private static void ApplyTextStyle(TextBlock text, string styleKey)
+    {
+        Style? next = ThemeStyles.Get(styleKey);
+        if (next is not null && !ReferenceEquals(text.Style, next))
+        {
+            text.Style = next;
+        }
     }
 }

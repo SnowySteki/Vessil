@@ -314,7 +314,7 @@
                             Text="Memory: 0 / 0 bytes"
                             FontSize="12"
                             VerticalAlignment="Center"
-                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            Style="{StaticResource PrimaryTextStyle}" />
 
                         <ProgressBar
                             x:Name="MemoryProgressBar"

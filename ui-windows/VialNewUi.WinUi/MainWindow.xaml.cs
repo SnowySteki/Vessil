@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
@@ -12,14 +13,15 @@ using VialNewUi.WinUi.Native;
 using Windows.Graphics;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
 namespace VialNewUi.WinUi;
 
 /// <summary>
-/// Main Step 3 window for Vial-NewUI: device auto-detect, Read-Only Safety toggle,
-/// live keymap editor with searchable palette + "Any" keycode dialog, security unlock,
-/// Matrix Tester, and atomic .vil backup/restore.
+/// Main window for Vial-NewUI: device auto-detect, Read-Only Safety toggle,
+/// keymap editor, macros, lighting, dynamic entries, QMK settings, matrix tester,
+/// atomic .vil backup/restore, Light/Dark theme sync, mixed-DPI polish, and saved settings.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -32,6 +34,8 @@ public sealed partial class MainWindow : Window
     private const int MinHeightDip = 720;
     private const uint MonitorDefaultToNearest = 2;
     private const int MdtEffectiveDpi = 0;
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaUseImmersiveDarkModeFallback = 19;
 
     // Responsive keycode palette sizing constants (even pixel numbers).
     private const double PaletteGapPx = 4.0;
@@ -42,6 +46,9 @@ public sealed partial class MainWindow : Window
     private const double PaletteTargetAspectRatio = 1.85;
 
     private readonly Stopwatch _startupTimer;
+    private readonly SmokeTestOptions? _smokeTest;
+    private readonly AppSettingsStore _settingsStore = new();
+    private readonly AppSettings _settings;
     private readonly List<DeviceEntry> _deviceEntries = [];
     private readonly Dictionary<int, int> _selectedLayoutOptions = [];
     private readonly SemaphoreSlim _sessionLock = new(1, 1);
@@ -65,8 +72,13 @@ public sealed partial class MainWindow : Window
     private bool _isUsbPolling;
     private bool _isMatrixPolling;
     private bool _isUnlockPollTick;
+    private bool _isClosing;
     private byte _unlockMaxCounter = 1;
     private string? _activeDevicePath;
+    private ulong _lastDisplayId;
+    private int _lastNormalWidthDip = DefaultWidthDip;
+    private int _lastNormalHeightDip = DefaultHeightDip;
+    private bool _lastWindowMaximized;
 
     private KeyboardSnapshotDto? _currentSnapshot;
     private SelectedKeyInfo? _selectedKeyInfo;
@@ -79,14 +91,29 @@ public sealed partial class MainWindow : Window
     private double _startupMs;
     private XamlRoot? _subscribedXamlRoot;
 
-    public MainWindow(Stopwatch startupTimer)
+    public MainWindow(Stopwatch startupTimer, SmokeTestOptions? smokeTest = null)
     {
         _startupTimer = startupTimer;
+        _smokeTest = smokeTest;
+        _settings = _settingsStore.Load();
+
         InitializeComponent();
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        PortableBadge.Visibility = AppStorage.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
+
+        // Apply saved preferences before the window is first painted.
+        ThemeComboBox.SelectedIndex = ThemeKeyToIndex(_settings.Theme);
+        ApplyTheme(_settings.Theme, persist: false);
+        BackdropComboBox.SelectedIndex = BackdropKeyToIndex(_settings.Backdrop);
+        ApplyBackdrop(_settings.Backdrop, persist: false);
+        OsLabelsToggle.IsOn = _settings.UseMacLabels;
+        KeyboardCanvas.UseMacLabels = _settings.UseMacLabels;
+
         ConfigureInitialWindowBounds();
+        UpdateTitleBarInsets();
+        SyncNativeWindowTheme();
 
         MatrixCanvas.SetMatrixMode(true);
         MacroEditor.SetKeyCaptureHost(RootGrid);
@@ -100,13 +127,15 @@ public sealed partial class MainWindow : Window
         _matrixPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         _matrixPollTimer.Tick += MatrixPollTimer_Tick;
 
+        AppWindow.Changed += AppWindow_Changed;
+        RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.Loaded += RootGrid_Loaded;
         Closed += MainWindow_Closed;
     }
 
     private async void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
-        if (_initialized)
+        if (_initialized || _isClosing)
         {
             return;
         }
@@ -122,26 +151,62 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateMinimumWindowSize();
+        UpdateTitleBarInsets();
+        SyncNativeWindowTheme();
         UpdatePerfHud();
 
+        string coreVersion;
         try
         {
-            string coreVersion = await Task.Run(VialCoreClient.GetVersion);
+            coreVersion = await Task.Run(VialCoreClient.GetVersion);
+            if (_isClosing)
+            {
+                return;
+            }
             CoreVersionText.Text = $"vial_core v{coreVersion}";
         }
         catch (Exception ex)
         {
+            AppLog.LogError("LoadCore", ex, "Could not load vial_core.dll");
             CoreVersionText.Text = "vial_core unavailable";
             ShowError($"Could not load vial_core.dll: {ex.Message}");
+            if (_smokeTest is not null)
+            {
+                WriteSmokeReport(coreVersion: "unavailable", themeCyclesOk: false, error: ex.Message);
+                Close();
+            }
+            return;
+        }
+
+        if (_smokeTest is not null)
+        {
+            // Automated smoke test always uses the virtual keyboard and never touches real hardware.
+            await RefreshDevicesAsync(autoSelectHardware: false);
+            if (_isClosing)
+            {
+                return;
+            }
+            await RunSmokeTestAsync(coreVersion);
             return;
         }
 
         await RefreshDevicesAsync(autoSelectHardware: true);
-        _usbPollTimer.Start();
+        if (!_isClosing)
+        {
+            _usbPollTimer.Start();
+        }
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        if (_isClosing)
+        {
+            return;
+        }
+        _isClosing = true;
+
+        PersistCurrentSettings();
+
         _usbPollTimer.Stop();
         _unlockPollTimer.Stop();
         _matrixPollTimer.Stop();
@@ -150,6 +215,8 @@ public sealed partial class MainWindow : Window
         _unlockPollTimer.Tick -= UnlockPollTimer_Tick;
         _matrixPollTimer.Tick -= MatrixPollTimer_Tick;
 
+        AppWindow.Changed -= AppWindow_Changed;
+        RootGrid.ActualThemeChanged -= RootGrid_ActualThemeChanged;
         RootGrid.Loaded -= RootGrid_Loaded;
         if (_subscribedXamlRoot is not null)
         {
@@ -168,9 +235,50 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (!_isClosing)
+        {
+            SyncNativeWindowTheme();
+        }
+    }
+
+    private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_isClosing || (!args.DidPositionChange && !args.DidSizeChange))
+        {
+            return;
+        }
+
+        DisplayArea displayArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+        if (displayArea.DisplayId.Value != _lastDisplayId)
+        {
+            _lastDisplayId = displayArea.DisplayId.Value;
+            UpdateMinimumWindowSize();
+            UpdateTitleBarInsets();
+            UpdatePerfHud();
+        }
+
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            _lastWindowMaximized = presenter.State == OverlappedPresenterState.Maximized;
+            if (presenter.State == OverlappedPresenterState.Restored)
+            {
+                double scale = Math.Max(1.0, _subscribedXamlRoot?.RasterizationScale ?? GetWindowDpiScale());
+                _lastNormalWidthDip = Math.Clamp((int)Math.Round(AppWindow.Size.Width / scale), MinWidthDip, 4096);
+                _lastNormalHeightDip = Math.Clamp((int)Math.Round(AppWindow.Size.Height / scale), MinHeightDip, 2160);
+            }
+        }
+    }
+
     private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args)
     {
+        if (_isClosing)
+        {
+            return;
+        }
         UpdateMinimumWindowSize();
+        UpdateTitleBarInsets();
         UpdatePerfHud();
     }
 
@@ -333,7 +441,7 @@ public sealed partial class MainWindow : Window
 
     private async void UsbPollTimer_Tick(object? sender, object e)
     {
-        if (!_initialized || _isLoading || _isUnlocking || _isUsbPolling || _isMatrixPolling)
+        if (_isClosing || !_initialized || _isLoading || _isUnlocking || _isUsbPolling || _isMatrixPolling)
         {
             return;
         }
@@ -342,6 +450,10 @@ public sealed partial class MainWindow : Window
         try
         {
             List<DeviceInfoDto> usbDevices = await Task.Run(VialCoreClient.ListDevices);
+            if (_isClosing)
+            {
+                return;
+            }
             HashSet<string> currentPaths = usbDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
             if (currentPaths.SetEquals(_lastUsbPaths))
             {
@@ -654,9 +766,7 @@ public sealed partial class MainWindow : Window
                 {
                     Text = opt.Name,
                     FontSize = 10,
-                    Foreground = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? b) && b is Brush brush
-                        ? brush
-                        : new SolidColorBrush(Microsoft.UI.Colors.Gray)
+                    Style = ThemeStyles.Get("SecondaryTextStyle")
                 });
                 var combo = new ComboBox { MinWidth = 140 };
                 foreach (string choice in opt.Choices)
@@ -957,6 +1067,7 @@ public sealed partial class MainWindow : Window
         MacroEditor.SetUseMacLabels(OsLabelsToggle.IsOn);
         DynamicEntriesView.SetUseMacLabels(OsLabelsToggle.IsOn);
         RefreshPaletteItems();
+        PersistCurrentSettings();
     }
 
     private void PaletteSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1091,9 +1202,7 @@ public sealed partial class MainWindow : Window
         {
             Text = $"Preview: {_selectedKeyInfo.Keycode.QmkId} (0x{_selectedKeyInfo.Keycode.Code:X4})",
             FontSize = 12,
-            Foreground = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? b) && b is Brush brush
-                ? brush
-                : new SolidColorBrush(Microsoft.UI.Colors.Gray)
+            Style = ThemeStyles.Get("SecondaryTextStyle")
         };
 
         KeycodeLabelDto? parsedResult = _selectedKeyInfo.Keycode;
@@ -1129,6 +1238,7 @@ public sealed partial class MainWindow : Window
             PrimaryButtonText = "Apply",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = RootGrid.ActualTheme,
             XamlRoot = RootGrid.XamlRoot
         };
 
@@ -1343,7 +1453,7 @@ public sealed partial class MainWindow : Window
 
     private async void UnlockPollTimer_Tick(object? sender, object e)
     {
-        if (!_isUnlocking || _isUnlockPollTick || !_sessionId.HasValue)
+        if (_isClosing || !_isUnlocking || _isUnlockPollTick || !_sessionId.HasValue)
         {
             return;
         }
@@ -1429,7 +1539,7 @@ public sealed partial class MainWindow : Window
 
     private async void MatrixPollTimer_Tick(object? sender, object e)
     {
-        if (_isMatrixPolling || !_sessionId.HasValue || _currentSnapshot?.Unlocked != true)
+        if (_isClosing || _isMatrixPolling || !_sessionId.HasValue || _currentSnapshot?.Unlocked != true)
         {
             return;
         }
@@ -1642,6 +1752,7 @@ public sealed partial class MainWindow : Window
                 PrimaryButtonText = "Restore",
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close,
+                RequestedTheme = RootGrid.ActualTheme,
                 XamlRoot = RootGrid.XamlRoot
             };
             if (await confirm.ShowAsync() != ContentDialogResult.Primary)
@@ -1749,6 +1860,86 @@ public sealed partial class MainWindow : Window
         await LoadSelectedDeviceAsync(sideloadJsonPath: file.Path);
     }
 
+    private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_initialized)
+        {
+            return;
+        }
+
+        string themeKey = ThemeComboBox.SelectedIndex switch
+        {
+            1 => "light",
+            2 => "dark",
+            _ => "system"
+        };
+        ApplyTheme(themeKey, persist: true);
+    }
+
+    private void ApplyTheme(string themeKey, bool persist)
+    {
+        _settings.Theme = themeKey;
+        RootGrid.RequestedTheme = themeKey switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+        SyncNativeWindowTheme();
+        if (persist)
+        {
+            PersistCurrentSettings();
+        }
+    }
+
+    private void SyncNativeWindowTheme()
+    {
+        bool isDark = RootGrid.ActualTheme switch
+        {
+            ElementTheme.Dark => true,
+            ElementTheme.Light => false,
+            _ => IsSystemDarkTheme()
+        };
+
+        nint hwnd = WindowNative.GetWindowHandle(this);
+        if (hwnd != 0)
+        {
+            int useDark = isDark ? 1 : 0;
+            int hr = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
+            if (hr != 0)
+            {
+                DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeFallback, ref useDark, sizeof(int));
+            }
+        }
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindowTitleBar titleBar = AppWindow.TitleBar;
+            titleBar.PreferredTheme = _settings.Theme switch
+            {
+                "light" => TitleBarTheme.Light,
+                "dark" => TitleBarTheme.Dark,
+                _ => TitleBarTheme.UseDefaultAppMode
+            };
+            titleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+            titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        }
+    }
+
+    private static bool IsSystemDarkTheme()
+    {
+        try
+        {
+            var uiSettings = new UISettings();
+            Windows.UI.Color bg = uiSettings.GetColorValue(UIColorType.Background);
+            return bg.R + bg.G + bg.B < 384;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void BackdropComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_initialized)
@@ -1756,31 +1947,134 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        switch (BackdropComboBox.SelectedIndex)
+        string backdropKey = BackdropComboBox.SelectedIndex switch
         {
-            case 0:
-                SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
-                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                break;
-            case 1:
+            1 => "mica_alt",
+            2 => "acrylic",
+            3 => "solid",
+            _ => "mica"
+        };
+        ApplyBackdrop(backdropKey, persist: true);
+        UpdatePerfHud();
+    }
+
+    private void ApplyBackdrop(string backdropKey, bool persist)
+    {
+        _settings.Backdrop = backdropKey;
+        switch (backdropKey)
+        {
+            case "mica_alt":
                 SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
-                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                SolidBackdropLayer.Visibility = Visibility.Collapsed;
                 break;
-            case 2:
+            case "acrylic":
                 SystemBackdrop = new DesktopAcrylicBackdrop();
-                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                SolidBackdropLayer.Visibility = Visibility.Collapsed;
+                break;
+            case "solid":
+                SystemBackdrop = null;
+                SolidBackdropLayer.Visibility = Visibility.Visible;
                 break;
             default:
-                SystemBackdrop = null;
-                RootGrid.Background = Application.Current.Resources.TryGetValue(
-                    "ApplicationPageBackgroundThemeBrush",
-                    out object? bg) && bg is Brush brush
-                    ? brush
-                    : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
+                SolidBackdropLayer.Visibility = Visibility.Collapsed;
                 break;
         }
 
-        UpdatePerfHud();
+        if (persist)
+        {
+            PersistCurrentSettings();
+        }
+    }
+
+    private static int ThemeKeyToIndex(string key) => key switch
+    {
+        "light" => 1,
+        "dark" => 2,
+        _ => 0
+    };
+
+    private static int BackdropKeyToIndex(string key) => key switch
+    {
+        "mica_alt" => 1,
+        "acrylic" => 2,
+        "solid" => 3,
+        _ => 0
+    };
+
+    private void PersistCurrentSettings()
+    {
+        _settings.UseMacLabels = OsLabelsToggle.IsOn;
+        _settings.WindowWidthDip = _lastNormalWidthDip;
+        _settings.WindowHeightDip = _lastNormalHeightDip;
+        _settings.WindowMaximized = _lastWindowMaximized;
+        _settingsStore.Save(_settings);
+    }
+
+    private async Task RunSmokeTestAsync(string coreVersion)
+    {
+        try
+        {
+            // Exercise Light -> Dark -> System theme switching to confirm zero crashes or frozen brushes.
+            ApplyTheme("light", persist: false);
+            await Task.Delay(150);
+            ApplyTheme("dark", persist: false);
+            await Task.Delay(150);
+            ApplyTheme("system", persist: false);
+            await Task.Delay(150);
+
+            UpdatePerfHud();
+            PersistCurrentSettings();
+            WriteSmokeReport(coreVersion, themeCyclesOk: true, error: null);
+        }
+        catch (Exception ex)
+        {
+            AppLog.LogError("SmokeTest", ex);
+            WriteSmokeReport(coreVersion, themeCyclesOk: false, error: ex.Message);
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    private void WriteSmokeReport(string coreVersion, bool themeCyclesOk, string? error)
+    {
+        if (string.IsNullOrWhiteSpace(_smokeTest?.ReportPath))
+        {
+            return;
+        }
+
+        try
+        {
+            double ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0);
+            double scalePercent = (_subscribedXamlRoot?.RasterizationScale ?? GetWindowDpiScale()) * 100.0;
+            var payload = new
+            {
+                startupMs = Math.Round(_startupMs, 1),
+                ramMb = Math.Round(ramMb, 1),
+                scalePercent = Math.Round(scalePercent, 0),
+                coreVersion,
+                deviceName = _currentSnapshot?.Name ?? "none",
+                themeCyclesOk,
+                portableMode = AppStorage.IsPortableMode,
+                settingsPath = AppStorage.SettingsPath,
+                errorLogPath = AppStorage.ErrorLogPath,
+                error
+            };
+            string? dir = Path.GetDirectoryName(_smokeTest.ReportPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            File.WriteAllText(
+                _smokeTest.ReportPath,
+                JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex)
+        {
+            AppLog.LogError("SmokeReport", ex);
+        }
     }
 
     private void MainTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -1816,7 +2110,6 @@ public sealed partial class MainWindow : Window
         DynamicEntriesView.Visibility = isDynamic ? Visibility.Visible : Visibility.Collapsed;
         QmkSettingsView.Visibility = isQmkSettings ? Visibility.Visible : Visibility.Collapsed;
         MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderView.Visibility = Visibility.Collapsed;
 
         SyncMatrixPollingState();
     }
@@ -1848,13 +2141,21 @@ public sealed partial class MainWindow : Window
         }
 
         scale = Math.Max(1.0, scale);
+        _lastDisplayId = displayArea.DisplayId.Value;
+
+        int desiredWidthDip = _settings.WindowWidthDip ?? DefaultWidthDip;
+        int desiredHeightDip = _settings.WindowHeightDip ?? DefaultHeightDip;
 
         int maxWorkW = Math.Max(640, displayArea.WorkArea.Width - 48);
         int maxWorkH = Math.Max(480, displayArea.WorkArea.Height - 48);
         int minW = Math.Min((int)Math.Round(MinWidthDip * scale), maxWorkW);
         int minH = Math.Min((int)Math.Round(MinHeightDip * scale), maxWorkH);
-        int targetW = Math.Clamp((int)Math.Round(DefaultWidthDip * scale), minW, maxWorkW);
-        int targetH = Math.Clamp((int)Math.Round(DefaultHeightDip * scale), minH, maxWorkH);
+        int targetW = Math.Clamp((int)Math.Round(desiredWidthDip * scale), minW, maxWorkW);
+        int targetH = Math.Clamp((int)Math.Round(desiredHeightDip * scale), minH, maxWorkH);
+
+        _lastNormalWidthDip = Math.Clamp((int)Math.Round(targetW / scale), MinWidthDip, 4096);
+        _lastNormalHeightDip = Math.Clamp((int)Math.Round(targetH / scale), MinHeightDip, 2160);
+        _lastWindowMaximized = _settings.WindowMaximized;
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
@@ -1865,6 +2166,31 @@ public sealed partial class MainWindow : Window
         int x = displayArea.WorkArea.X + (displayArea.WorkArea.Width - targetW) / 2;
         int y = displayArea.WorkArea.Y + (displayArea.WorkArea.Height - targetH) / 2;
         AppWindow.MoveAndResize(new RectInt32(x, y, targetW, targetH));
+
+        if (_settings.WindowMaximized && AppWindow.Presenter is OverlappedPresenter maxPresenter)
+        {
+            maxPresenter.Maximize();
+        }
+    }
+
+    private void UpdateTitleBarInsets()
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported())
+        {
+            return;
+        }
+
+        double scale = Math.Max(1.0, _subscribedXamlRoot?.RasterizationScale ?? GetWindowDpiScale());
+        AppWindowTitleBar titleBar = AppWindow.TitleBar;
+        double leftInset = Math.Max(16.0, RoundUpToEven(titleBar.LeftInset / scale));
+        double rightInset = Math.Max(140.0, RoundUpToEven(titleBar.RightInset / scale));
+        AppTitleBar.Padding = new Thickness(leftInset, 0, rightInset, 0);
+    }
+
+    private static double RoundUpToEven(double value)
+    {
+        int rounded = (int)Math.Ceiling(value);
+        return rounded % 2 == 0 ? rounded : rounded + 1;
     }
 
     private void UpdateMinimumWindowSize()
@@ -1958,4 +2284,7 @@ public sealed partial class MainWindow : Window
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 }

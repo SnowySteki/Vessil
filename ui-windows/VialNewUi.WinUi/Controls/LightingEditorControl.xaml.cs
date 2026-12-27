@@ -360,6 +360,7 @@ public sealed partial class LightingEditorControl : UserControl
             PrimaryButtonText = "Apply",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ActualTheme,
             XamlRoot = XamlRoot
         };
         return await dialog.ShowAsync() == ContentDialogResult.Primary ? picker.Color : null;

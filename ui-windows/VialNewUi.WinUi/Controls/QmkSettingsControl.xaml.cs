@@ -318,6 +318,7 @@ public sealed partial class QmkSettingsControl : UserControl
             PrimaryButtonText = "Reset",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = ActualTheme,
             XamlRoot = XamlRoot
         };
         if (await confirm.ShowAsync() != ContentDialogResult.Primary)

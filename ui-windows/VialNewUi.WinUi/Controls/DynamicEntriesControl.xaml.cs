@@ -1,9 +1,7 @@
-using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Native;
 
 namespace VialNewUi.WinUi.Controls;
@@ -227,7 +225,7 @@ public sealed partial class DynamicEntriesControl : UserControl
                 Text = SlotSummary(i),
                 FontSize = 10,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray)
+                Style = ThemeStyles.Get("SecondaryTextStyle")
             });
 
             var btn = new ToggleButton
@@ -322,7 +320,7 @@ public sealed partial class DynamicEntriesControl : UserControl
             Text = "ms",
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray)
+            Style = ThemeStyles.Get("SecondaryTextStyle")
         });
         EditorFieldsPanel.Children.Add(row);
     }
@@ -475,7 +473,8 @@ public sealed partial class DynamicEntriesControl : UserControl
                 _snapshot.VialProtocol,
                 _useMacLabels,
                 current,
-                allowClear: true);
+                allowClear: true,
+                requestedTheme: ActualTheme);
             if (picked is not null)
             {
                 setter(picked);
@@ -669,9 +668,4 @@ public sealed partial class DynamicEntriesControl : UserControl
         DynamicEntryKind.AltRepeatKey => "Alt Repeat Key",
         _ => "Dynamic"
     };
-
-    private static Brush GetBrush(string key, Windows.UI.Color fallback) =>
-        Application.Current.Resources.TryGetValue(key, out object? res) && res is Brush brush
-            ? brush
-            : new SolidColorBrush(fallback);
 }

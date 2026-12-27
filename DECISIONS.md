@@ -65,8 +65,17 @@ All big technical choices are recorded here in plain words with the date and rea
 - **Decision:** Bundle the upstream 7-tab `qmk_settings.json` metadata directly inside `core/vial-core/src/qmk_settings.rs` so both WinUI 3 and future macOS AppKit receive the exact same settings schema via `vial-ffi`. Support VIA JSON sideloading via `inspect_keyboard_with_sideload` with a 4 MiB file cap and safe offline mock testing (`MockVialKeyboard::for_sideload_definition`).
 - **Why:** Keeps one single source of truth in Rust with zero extra resource files to copy or lose in portable builds.
 
+## 2026-12-27 — Desktop Polish: Theme Sync, Atomic Settings, Portable Mode & Release Packaging
+
+- **Decision:** Replace one-shot C# brush lookups with reusable `{ThemeResource}` XAML `Style` definitions (`App.xaml` + `ThemeStyles.cs`), sync native title bar/DWM dark mode (`AppWindowTitleBar.PreferredTheme` + `DwmSetWindowAttribute`), store user preferences in versioned atomic `settings.json` (`version: 1`, sibling temp file + `MoveFileExW` retry, never overwriting on read error), support portable mode via `portable.txt`, cap `error.log` at 256 KiB, and release HID sessions on both normal exit and crash handlers. Package Windows x64 Release builds with `smoke-test-release.ps1` and `package-windows.ps1` (`SHA256SUMS.txt` + optional `signtool.exe` signing hook).
+- **Other options considered:**
+  - *Manual theme rebuild in C#:* Re-reading brushes on `ActualThemeChanged` causes extra rebuilds and flicker, and misses dynamically opened dialogs.
+  - *Storing settings in browser/registry:* Violates portable-mode goals and adds platform-specific registry cleanup.
+- **Why:** Keeps Light/Dark switching instant and flicker-free, preserves user settings safely against Windows file locks or crashes, supports USB-stick portable installs with the same binary, and gives a repeatable release verification pipeline.
+
 ## Open Decisions
 
-- **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**. We are writing this implementation cleanly from the public protocol structure, and we should confirm the exact license before publishing or distributing binaries.
-- **Final app name & bundle ID:** `open` — Need to check for name conflicts (web, GitHub, app stores) before creating icons, bundle IDs, or installers.
+- **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**, and `core/vial-core/src/qmk_settings.rs` bundles upstream's `qmk_settings.json` schema. **Recommendation:** license this project as **GPL-2.0-or-later** for clean compatibility (switching to MIT/Apache-2.0 would require independently replacing upstream-derived tables).
+- **Final app name & bundle ID:** `open` — Web/GitHub check found `"Vial"` / `"vial-kb"` is the official upstream project (`vial-kb/vial-gui`, `vial-kb/vial-web`, `vial.rocks`). `"Vial-NewUI"` currently has no GitHub/app-store conflict, but it is a working codename that includes `"Vial"`. **Recommendation:** pick a distinct brand name before creating icons, bundle IDs, or public installers (e.g., `"Keycraft — for Vial keyboards"`).
+- **Windows code signing:** `open` — `package-windows.ps1` already supports Authenticode signing via `-SignCertThumbprint` (`signtool.exe`, SHA-256 timestamped). Choose a certificate provider (e.g., Azure Trusted Signing or EV/OV Authenticode) before public releases.
 - **Visual design / Figma tokens:** `open` — Starting with a clean Windows 11 Fluent layout matching the original Vial app; will align to a Figma file when provided.

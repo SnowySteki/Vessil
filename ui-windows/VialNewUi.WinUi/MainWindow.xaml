@@ -19,6 +19,14 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- Solid background layer shown only when Backdrop is set to Solid (stays theme-synced) -->
+        <Border
+            x:Name="SolidBackdropLayer"
+            Grid.RowSpan="6"
+            Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            Visibility="Collapsed"
+            IsHitTestVisible="False" />
+
         <!-- Custom Windows 11 title bar -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,140,0" VerticalAlignment="Stretch">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -34,9 +42,22 @@
                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <TextBlock
-                        Text="Step 4 · v2 Parity"
+                        Text="v0.1 · Windows"
                         FontSize="10"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+                <Border
+                    x:Name="PortableBadge"
+                    Visibility="Collapsed"
+                    CornerRadius="4"
+                    Padding="6,2"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                    BorderThickness="1">
+                    <TextBlock
+                        Text="Portable"
+                        FontSize="10"
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 </Border>
             </StackPanel>
         </Grid>
@@ -63,15 +84,16 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Device group -->
                 <ComboBox
                     x:Name="DeviceComboBox"
                     Grid.Column="0"
-                    Width="280"
-                    MinWidth="220"
-                    MaxWidth="320"
+                    Width="252"
+                    MinWidth="200"
+                    MaxWidth="296"
                     Height="32"
                     VerticalAlignment="Center"
                     ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard"
@@ -171,11 +193,26 @@
                     VerticalAlignment="Center"
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
+                <!-- Theme selector -->
+                <ComboBox
+                    x:Name="ThemeComboBox"
+                    Grid.Column="10"
+                    Width="96"
+                    Height="32"
+                    VerticalAlignment="Center"
+                    SelectedIndex="0"
+                    ToolTipService.ToolTip="App color theme (System, Light, or Dark)"
+                    SelectionChanged="ThemeComboBox_SelectionChanged">
+                    <ComboBoxItem Content="System" />
+                    <ComboBoxItem Content="Light" />
+                    <ComboBoxItem Content="Dark" />
+                </ComboBox>
+
                 <!-- Backdrop selector -->
                 <ComboBox
                     x:Name="BackdropComboBox"
-                    Grid.Column="10"
-                    Width="136"
+                    Grid.Column="11"
+                    Width="128"
                     Height="32"
                     VerticalAlignment="Center"
                     SelectedIndex="0"
@@ -584,32 +621,6 @@
                 </Border>
             </Grid>
 
-            <!-- Placeholder view for Step 4 tabs -->
-            <Border
-                x:Name="PlaceholderView"
-                Visibility="Collapsed"
-                Padding="32"
-                CornerRadius="12"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
-                <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
-                    <TextBlock
-                        x:Name="PlaceholderTitle"
-                        Text="Coming Soon"
-                        FontSize="20"
-                        FontWeight="SemiBold"
-                        HorizontalAlignment="Center"
-                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                    <TextBlock
-                        x:Name="PlaceholderDescription"
-                        Text="This screen is planned for Step 4 (v2 full parity)."
-                        FontSize="14"
-                        TextWrapping="Wrap"
-                        TextAlignment="Center"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-            </Border>
         </Grid>
 
         <!-- Bottom status bar -->

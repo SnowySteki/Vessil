@@ -1,11 +1,9 @@
 using System.Diagnostics;
-using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Native;
 using Windows.System;
 
@@ -209,21 +207,18 @@ public sealed partial class MacroEditorControl : UserControl
                 ? Math.Clamp(_usedBytes * 100.0 / _totalBytes, 0.0, 100.0)
                 : 0.0;
             MemoryProgressBar.Value = pct;
-            MemoryProgressBar.Foreground = _fitsInMemory
-                ? GetBrush("AccentFillColorDefaultBrush", Colors.DodgerBlue)
-                : GetBrush("SystemFillColorCriticalBrush", Colors.IndianRed);
+            MemoryProgressBar.Style = ThemeStyles.Get(_fitsInMemory ? "AccentProgressBarStyle" : "CriticalProgressBarStyle");
             MemoryText.Text = _fitsInMemory
                 ? $"Memory: {_usedBytes} / {_totalBytes} bytes"
                 : $"Memory EXCEEDED: {_usedBytes} / {_totalBytes} bytes";
-            MemoryText.Foreground = _fitsInMemory
-                ? GetBrush("TextFillColorPrimaryBrush", Colors.White)
-                : GetBrush("SystemFillColorCriticalBrush", Colors.IndianRed);
+            MemoryText.Style = ThemeStyles.Get(_fitsInMemory ? "PrimaryTextStyle" : "CriticalTextStyle");
         }
         catch (Exception ex)
         {
             _fitsInMemory = false;
             MemoryText.Text = $"Macro validation error: {ex.Message}";
-            MemoryText.Foreground = GetBrush("SystemFillColorCriticalBrush", Colors.IndianRed);
+            MemoryText.Style = ThemeStyles.Get("CriticalTextStyle");
+            MemoryProgressBar.Style = ThemeStyles.Get("CriticalProgressBarStyle");
             MemoryProgressBar.Value = 100.0;
         }
 
@@ -297,7 +292,7 @@ public sealed partial class MacroEditorControl : UserControl
             {
                 Text = stepCount == 1 ? "1 step" : $"{stepCount} steps",
                 FontSize = 10,
-                Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray)
+                Style = ThemeStyles.Get("SecondaryTextStyle")
             });
 
             var btn = new ToggleButton
@@ -461,9 +456,7 @@ public sealed partial class MacroEditorControl : UserControl
         {
             Padding = new Thickness(12, 8, 12, 8),
             CornerRadius = new CornerRadius(8),
-            Background = GetBrush("SubtleFillColorSecondaryBrush", Colors.Transparent),
-            BorderBrush = GetBrush("ControlStrokeColorDefaultBrush", Colors.Gray),
-            BorderThickness = new Thickness(1),
+            Style = ThemeStyles.Get("MacroStepCardStyle"),
             Child = grid
         };
     }
@@ -521,7 +514,7 @@ public sealed partial class MacroEditorControl : UserControl
             Text = "ms",
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray)
+            Style = ThemeStyles.Get("SecondaryTextStyle")
         });
         return panel;
     }
@@ -611,7 +604,7 @@ public sealed partial class MacroEditorControl : UserControl
             Text = existing is null
                 ? "Choose a key above or enter a QMK keycode."
                 : $"Selected: {existing.QmkId} (0x{existing.Code:X4})",
-            Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray)
+            Style = ThemeStyles.Get("SecondaryTextStyle")
         };
 
         List<KeycodeEntryDto> allKeys = _catalog
@@ -704,6 +697,7 @@ public sealed partial class MacroEditorControl : UserControl
             SecondaryButtonText = existing is null ? null : "Remove Key",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ActualTheme,
             XamlRoot = XamlRoot
         };
 
@@ -1176,11 +1170,6 @@ public sealed partial class MacroEditorControl : UserControl
         "delay" => "Delay",
         _ => type
     };
-
-    private static Brush GetBrush(string key, Windows.UI.Color fallback) =>
-        Application.Current.Resources.TryGetValue(key, out object? res) && res is Brush brush
-            ? brush
-            : new SolidColorBrush(fallback);
 
     /// <summary>
     /// Maps Windows VirtualKey + scan code flags to standard 8-bit QMK HID basic keycodes.

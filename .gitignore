@@ -19,6 +19,9 @@ ui-macos/**/build/
 # Private test files (never commit personal data)
 test-files/
 
+# Release packages & checksums
+dist/
+
 # Local AI workflow docs
 AGENTS.md
 TODO.md
