@@ -180,24 +180,25 @@ public sealed partial class MainWindow
         foreach (KeycodeCategoryDto cat in _keycodeCatalog)
         {
             string catId = cat.Id;
-            var btn = new ToggleButton
+            var btn = new RadioButton
             {
                 Content = cat.Name,
+                GroupName = "PaletteCategories",
+                Style = ThemeStyles.Get("CategoryTabStyle"),
                 IsChecked = catId == _activeCategoryId,
-                Padding = new Thickness(10, 4, 10, 4),
                 Tag = catId
             };
             btn.Click += (_, _) =>
             {
                 _activeCategoryId = catId;
-                foreach (UIElement child in CategoryButtonsPanel.Children)
+                if (!string.IsNullOrEmpty(PaletteSearchBox.Text))
                 {
-                    if (child is ToggleButton tb)
-                    {
-                        tb.IsChecked = (tb.Tag as string) == catId;
-                    }
+                    PaletteSearchBox.Text = string.Empty;
                 }
-                RefreshPaletteItems();
+                else
+                {
+                    RefreshPaletteItems();
+                }
             };
             CategoryButtonsPanel.Children.Add(btn);
         }
@@ -207,6 +208,7 @@ public sealed partial class MainWindow
     {
         bool useMac = OsLabelsToggle.IsOn;
         string query = (PaletteSearchBox.Text ?? string.Empty).Trim();
+        CategoryButtonsPanel.Opacity = !string.IsNullOrEmpty(query) ? 0.55 : 1.0;
 
         IEnumerable<KeycodeEntryDto> source;
         if (!string.IsNullOrEmpty(query))

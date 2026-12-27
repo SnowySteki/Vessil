@@ -263,22 +263,28 @@
             </Grid>
         </Border>
 
-        <!-- Main tab bar -->
-        <SelectorBar
-            x:Name="MainTabs"
+        <!-- Main navigation tabs (segmented bar) -->
+        <Border
+            x:Name="MainTabsBar"
             Grid.Row="2"
             Margin="16,0,16,8"
-            SelectionChanged="MainTabs_SelectionChanged">
-            <SelectorBarItem x:Name="TabKeymap" Text="Keymap" IsSelected="True" />
-            <SelectorBarItem x:Name="TabMacros" Text="Macros" />
-            <SelectorBarItem x:Name="TabLighting" Text="Lighting" />
-            <SelectorBarItem x:Name="TabTapDance" Text="Tap Dance" />
-            <SelectorBarItem x:Name="TabCombos" Text="Combos" />
-            <SelectorBarItem x:Name="TabKeyOverrides" Text="Key Overrides" />
-            <SelectorBarItem x:Name="TabAltRepeatKey" Text="Alt Repeat" />
-            <SelectorBarItem x:Name="TabQmkSettings" Text="QMK Settings" />
-            <SelectorBarItem x:Name="TabMatrixTester" Text="Matrix Tester" />
-        </SelectorBar>
+            Padding="4"
+            CornerRadius="8"
+            Background="{ThemeResource TabRailBackgroundBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <StackPanel x:Name="MainTabs" Orientation="Horizontal" Spacing="4">
+                <RadioButton x:Name="TabKeymap" Content="Keymap" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" IsChecked="True" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabMacros" Content="Macros" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabLighting" Content="Lighting" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabTapDance" Content="Tap Dance" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabCombos" Content="Combos" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabKeyOverrides" Content="Key Overrides" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabAltRepeatKey" Content="Alt Repeat" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabQmkSettings" Content="QMK Settings" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+                <RadioButton x:Name="TabMatrixTester" Content="Matrix Tester" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
+            </StackPanel>
+        </Border>
 
         <!-- Non-obscuring live unlock banner so highlighted unlock_keys stay visible on canvas -->
         <Border
@@ -501,20 +507,26 @@
                                 Click="AnyKeyButton_Click" />
                         </Grid>
 
-                        <Grid Grid.Row="1" ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel x:Name="CategoryButtonsPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" />
-                            <TextBlock
-                                x:Name="KeyboardMetaText"
-                                Grid.Column="1"
-                                Text=""
-                                FontSize="10"
-                                VerticalAlignment="Center"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </Grid>
+                        <Border
+                            Grid.Row="1"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel x:Name="CategoryButtonsPanel" Grid.Column="0" Orientation="Horizontal" Spacing="4" />
+                                <TextBlock
+                                    x:Name="KeyboardMetaText"
+                                    Grid.Column="1"
+                                    Text=""
+                                    FontSize="10"
+                                    Margin="0,0,0,4"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Border>
 
                         <ScrollViewer
                             x:Name="PaletteScrollViewer"

@@ -124,7 +124,7 @@ public sealed partial class MainWindow : Window
     {
         _isMatrixInputSuppressed = _initialized
             && !_isClosing
-            && MainTabs.SelectedItem == TabMatrixTester
+            && TabMatrixTester.IsChecked == true
             && !UiDialogGate.IsAnyOpen;
     }
 
@@ -884,22 +884,22 @@ public sealed partial class MainWindow : Window
     }
 
 
-    private void MainTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    private void MainTab_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_initialized || sender.SelectedItem is null)
+        if (!_initialized || _isClosing || sender is not RadioButton selectedTab)
         {
             return;
         }
 
-        bool isKeymap = sender.SelectedItem == TabKeymap;
-        bool isMacros = sender.SelectedItem == TabMacros;
-        bool isLighting = sender.SelectedItem == TabLighting;
-        bool isDynamic = sender.SelectedItem == TabTapDance
-            || sender.SelectedItem == TabCombos
-            || sender.SelectedItem == TabKeyOverrides
-            || sender.SelectedItem == TabAltRepeatKey;
-        bool isQmkSettings = sender.SelectedItem == TabQmkSettings;
-        bool isMatrix = sender.SelectedItem == TabMatrixTester;
+        bool isKeymap = selectedTab == TabKeymap;
+        bool isMacros = selectedTab == TabMacros;
+        bool isLighting = selectedTab == TabLighting;
+        bool isDynamic = selectedTab == TabTapDance
+            || selectedTab == TabCombos
+            || selectedTab == TabKeyOverrides
+            || selectedTab == TabAltRepeatKey;
+        bool isQmkSettings = selectedTab == TabQmkSettings;
+        bool isMatrix = selectedTab == TabMatrixTester;
 
         if (!isMacros)
         {
@@ -928,13 +928,22 @@ public sealed partial class MainWindow : Window
     }
 
 
-    private DynamicEntryKind CurrentDynamicKind() => MainTabs.SelectedItem switch
+    private DynamicEntryKind CurrentDynamicKind()
     {
-        var item when item == TabCombos => DynamicEntryKind.Combo,
-        var item when item == TabKeyOverrides => DynamicEntryKind.KeyOverride,
-        var item when item == TabAltRepeatKey => DynamicEntryKind.AltRepeatKey,
-        _ => DynamicEntryKind.TapDance
-    };
+        if (TabCombos.IsChecked == true)
+        {
+            return DynamicEntryKind.Combo;
+        }
+        if (TabKeyOverrides.IsChecked == true)
+        {
+            return DynamicEntryKind.KeyOverride;
+        }
+        if (TabAltRepeatKey.IsChecked == true)
+        {
+            return DynamicEntryKind.AltRepeatKey;
+        }
+        return DynamicEntryKind.TapDance;
+    }
 
 
     private void SetLoading(bool isLoading, string message)
