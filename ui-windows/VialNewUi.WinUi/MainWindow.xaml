@@ -231,7 +231,7 @@
                 <ComboBox
                     x:Name="ThemeComboBox"
                     Grid.Column="11"
-                    Width="92"
+                    Width="100"
                     Height="32"
                     VerticalAlignment="Center"
                     SelectedIndex="0"
