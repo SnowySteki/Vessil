@@ -21,7 +21,9 @@ char* vial_inspect_mock_json(void);
 char* vial_inspect_device_by_path_json(const char* path);
 
 char* vial_open_mock_json(void);
+char* vial_open_mock_sideload_json(const char* json_path);
 char* vial_open_device_json(const char* path);
+char* vial_open_device_sideload_json(const char* device_path, const char* json_path);
 char* vial_close_session_json(uint64_t session_id);
 char* vial_close_all_sessions_json(void);
 

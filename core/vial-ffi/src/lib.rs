@@ -16,12 +16,12 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 use vial_core::{
     apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog,
-    keycode_catalog_for_keyboard, keycode_catalog_full, list_vial_devices, load_vil_file,
-    optimize_recorded_events, parse_keycode, parse_keycode_for_protocol, qmk_settings_schema,
-    save_vil_file_atomic, AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot,
-    LightingState, LightingUpdate, MacroAction, MacroMeasureResult, MacroSaveResult,
-    MockVialKeyboard, RealHidTransport, RecordedKeyEvent, RestoreSummary, TapDanceEntry, VialError,
-    VialKeyboard,
+    keycode_catalog_for_keyboard, keycode_catalog_full, list_vial_devices, load_sideload_json_file,
+    load_vil_file, optimize_recorded_events, parse_keycode, parse_keycode_for_protocol,
+    qmk_settings_schema, save_vil_file_atomic, AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry,
+    KeyboardSnapshot, LightingState, LightingUpdate, MacroAction, MacroMeasureResult,
+    MacroSaveResult, MockVialKeyboard, RealHidTransport, RecordedKeyEvent, RestoreSummary,
+    TapDanceEntry, VialError, VialKeyboard,
 };
 
 #[derive(Serialize)]
@@ -406,6 +406,85 @@ pub unsafe extern "C" fn vial_open_device_json(path: *const c_char) -> *mut c_ch
             Err(_) => return err_json("Session registry lock was poisoned"),
         };
         let session_id = reg.insert(Session::Real(Box::new(kb)));
+        ok_json(SessionOpenResult {
+            session_id,
+            snapshot,
+        })
+    })
+}
+
+/// Opens a connected VIA keyboard using a local sideloaded `.json` definition file.
+///
+/// # Safety
+/// Both pointers must be valid, null-terminated UTF-8 C strings or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_open_device_sideload_json(
+    device_path: *const c_char,
+    json_path: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let path_str = match read_c_str(device_path, "Device path") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let json_str = match read_c_str(json_path, "VIA JSON path") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let def = match load_sideload_json_file(Path::new(&json_str)) {
+            Ok(d) => d,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let transport = match RealHidTransport::open_path(&path_str) {
+            Ok(t) => t,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let kb = match VialKeyboard::open_with_sideload(transport, def) {
+            Ok(k) => k,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let snapshot = kb.snapshot().clone();
+        let mut reg = match registry().lock() {
+            Ok(r) => r,
+            Err(_) => return err_json("Session registry lock was poisoned"),
+        };
+        let session_id = reg.insert(Session::Real(Box::new(kb)));
+        ok_json(SessionOpenResult {
+            session_id,
+            snapshot,
+        })
+    })
+}
+
+/// Opens the virtual keyboard using a local sideloaded VIA `.json` layout file (safe offline test).
+///
+/// # Safety
+/// `json_path` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_open_mock_sideload_json(json_path: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let json_str = match read_c_str(json_path, "VIA JSON path") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let def = match load_sideload_json_file(Path::new(&json_str)) {
+            Ok(d) => d,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let mock = match MockVialKeyboard::for_sideload_definition(&def) {
+            Ok(m) => m,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let kb = match VialKeyboard::open_with_sideload(mock, def) {
+            Ok(k) => k,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let snapshot = kb.snapshot().clone();
+        let mut reg = match registry().lock() {
+            Ok(r) => r,
+            Err(_) => return err_json("Session registry lock was poisoned"),
+        };
+        let session_id = reg.insert(Session::Mock(Box::new(kb)));
         ok_json(SessionOpenResult {
             session_id,
             snapshot,
@@ -1131,6 +1210,34 @@ mod tests {
         assert_eq!(opt["data"][0]["type"], "text");
         assert_eq!(opt["data"][0]["text"], "ab");
 
+        take_json(vial_close_session_json(sid));
+    }
+
+    #[test]
+    fn mock_sideload_loads_temp_via_json_and_skips_vial_only_features() {
+        let tmp_path =
+            std::env::temp_dir().join(format!("vial_sideload_test_{}.json", std::process::id()));
+        let sample = serde_json::json!({
+            "name": "Sideloaded Test 2x3",
+            "matrix": { "rows": 2, "cols": 3 },
+            "layouts": {
+                "keymap": [
+                    ["0,0", "0,1", "0,2"],
+                    ["1,0", "1,1", "1,2"]
+                ]
+            }
+        });
+        std::fs::write(&tmp_path, serde_json::to_string(&sample).unwrap()).unwrap();
+        let c_path = CString::new(tmp_path.to_str().unwrap()).unwrap();
+        let opened = take_json(unsafe { vial_open_mock_sideload_json(c_path.as_ptr()) });
+        let _ = std::fs::remove_file(&tmp_path);
+
+        assert_eq!(opened["ok"], true);
+        assert_eq!(opened["data"]["snapshot"]["name"], "Sideloaded Test 2x3");
+        assert_eq!(opened["data"]["snapshot"]["is_sideloaded"], true);
+        assert_eq!(opened["data"]["snapshot"]["unlocked"], true);
+        assert_eq!(opened["data"]["snapshot"]["tap_dance_count"], 0);
+        let sid = opened["data"]["session_id"].as_u64().unwrap();
         take_json(vial_close_session_json(sid));
     }
 }

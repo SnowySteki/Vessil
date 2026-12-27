@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
-use std::io::{self, Cursor, Write};
+use std::fs::File;
+use std::io::{self, Cursor, Read, Write};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -116,6 +118,9 @@ pub struct KeyboardSnapshot {
     pub supported_qmk_settings: Vec<u16>,
     #[serde(default)]
     pub qmk_settings: BTreeMap<u16, u32>,
+    /// True when the layout was loaded from a local VIA `.json` file instead of keyboard flash.
+    #[serde(default)]
+    pub is_sideloaded: bool,
 }
 
 /// Writer that refuses to grow past a fixed byte cap (guards against malformed compressed streams).
@@ -183,44 +188,90 @@ fn decompress_definition_with_limit(compressed: &[u8], limit: usize) -> Result<V
     Ok(writer.buf)
 }
 
+/// Loads and validates a local VIA keyboard definition `.json` file with a strict 4 MiB cap.
+pub fn load_sideload_json_file(path: &Path) -> Result<Value, VialError> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if meta.len() > MAX_DECOMPRESSED_DEFINITION_BYTES as u64 {
+        return Err(VialError::DefinitionTooLarge {
+            actual: meta.len() as usize,
+            limit: MAX_DECOMPRESSED_DEFINITION_BYTES,
+        });
+    }
+
+    let mut bytes = Vec::new();
+    file.take(MAX_DECOMPRESSED_DEFINITION_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_DECOMPRESSED_DEFINITION_BYTES {
+        return Err(VialError::DefinitionTooLarge {
+            actual: bytes.len(),
+            limit: MAX_DECOMPRESSED_DEFINITION_BYTES,
+        });
+    }
+
+    let val: Value = serde_json::from_slice(&bytes)?;
+    if !val.is_object() {
+        return Err(VialError::InvalidLayout(
+            "VIA sideload JSON must be a JSON object.".into(),
+        ));
+    }
+    Ok(val)
+}
+
 /// Reads all metadata, layout geometry, keymap, encoders, and lock state from a keyboard.
 ///
 /// This function is **100% read-only**: it never sends any command that modifies EEPROM or settings.
 pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSnapshot, VialError> {
-    // 1. Handshake: VIA protocol version + Vial protocol version & UID
+    inspect_keyboard_with_sideload(transport, None)
+}
+
+/// Reads a keyboard snapshot, optionally using a sideloaded VIA `.json` definition instead of
+/// querying Vial's on-device definition, unlock status, dynamic entries, or QMK Settings.
+pub fn inspect_keyboard_with_sideload<T: HidTransport>(
+    transport: &mut T,
+    sideload_definition: Option<Value>,
+) -> Result<KeyboardSnapshot, VialError> {
+    // 1. Handshake: VIA protocol version (+ Vial ID when not sideloading)
     let via_resp = transport.send_recv(&build_via_get_protocol_version())?;
     let via_protocol = parse_via_protocol_version(&via_resp);
 
-    let id_resp = transport.send_recv(&build_vial_get_keyboard_id())?;
-    let (vial_protocol, uid_num) = parse_vial_keyboard_id(&id_resp);
-    let keyboard_uid = format!("0x{uid_num:016X}");
+    let is_sideloaded = sideload_definition.is_some();
+    let (vial_protocol, keyboard_uid, total_size, definition) =
+        if let Some(def) = sideload_definition {
+            (0u32, "0x0000000000000000".to_string(), 0usize, def)
+        } else {
+            let id_resp = transport.send_recv(&build_vial_get_keyboard_id())?;
+            let (vp, uid_num) = parse_vial_keyboard_id(&id_resp);
+            let uid_str = format!("0x{uid_num:016X}");
 
-    // 2. Download compressed keyboard definition with strict size cap
-    let size_resp = transport.send_recv(&build_vial_get_size())?;
-    let total_size = parse_vial_size(&size_resp) as usize;
-    if total_size > MAX_DEFINITION_BYTES {
-        return Err(VialError::DefinitionTooLarge {
-            actual: total_size,
-            limit: MAX_DEFINITION_BYTES,
-        });
-    }
+            // 2. Download compressed keyboard definition with strict size cap
+            let size_resp = transport.send_recv(&build_vial_get_size())?;
+            let size = parse_vial_size(&size_resp) as usize;
+            if size > MAX_DEFINITION_BYTES {
+                return Err(VialError::DefinitionTooLarge {
+                    actual: size,
+                    limit: MAX_DEFINITION_BYTES,
+                });
+            }
 
-    let mut compressed = Vec::with_capacity(total_size);
-    let mut block: u32 = 0;
-    let mut remaining = total_size;
-    while remaining > 0 {
-        let chunk_resp = transport.send_recv(&build_vial_get_definition(block))?;
-        let take = remaining.min(MSG_LEN);
-        compressed.extend_from_slice(&chunk_resp[..take]);
-        remaining -= take;
-        block = block
-            .checked_add(1)
-            .ok_or_else(|| VialError::Protocol("Definition block counter overflow".into()))?;
-    }
+            let mut compressed = Vec::with_capacity(size);
+            let mut block: u32 = 0;
+            let mut remaining = size;
+            while remaining > 0 {
+                let chunk_resp = transport.send_recv(&build_vial_get_definition(block))?;
+                let take = remaining.min(MSG_LEN);
+                compressed.extend_from_slice(&chunk_resp[..take]);
+                remaining -= take;
+                block = block.checked_add(1).ok_or_else(|| {
+                    VialError::Protocol("Definition block counter overflow".into())
+                })?;
+            }
 
-    // 3. Decompress XZ or LZMA payload with a strict output cap and parse JSON
-    let decompressed = decompress_definition(&compressed)?;
-    let definition: Value = serde_json::from_slice(&decompressed)?;
+            // 3. Decompress XZ or LZMA payload with a strict output cap and parse JSON
+            let decompressed = decompress_definition(&compressed)?;
+            let def: Value = serde_json::from_slice(&decompressed)?;
+            (vp, uid_str, size, def)
+        };
 
     // 4. Extract matrix dimensions, layout options, and physical KLE geometry
     let name = definition
@@ -321,21 +372,23 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         keymap.push(layer_rows);
     }
 
-    // 6. Read encoder bindings for every layer and encoder (dir 0 = CCW, dir 1 = CW)
+    // 6. Read encoder bindings for every layer and encoder (skip when sideloading plain VIA JSON)
     let mut encoders = Vec::with_capacity(layers);
     for layer in 0..layers {
         let mut layer_encoders = Vec::with_capacity(encoder_indices.len());
-        for &enc_idx in &encoder_indices {
-            let resp = transport.send_recv(&build_vial_get_encoder(layer as u8, enc_idx))?;
-            let raw = parse_vial_encoder(&resp);
-            layer_encoders.push(EncoderBinding {
-                encoder_index: enc_idx,
-                clockwise: decode_keycode_for_protocol(raw.clockwise, vial_protocol),
-                counter_clockwise: decode_keycode_for_protocol(
-                    raw.counter_clockwise,
-                    vial_protocol,
-                ),
-            });
+        if !is_sideloaded {
+            for &enc_idx in &encoder_indices {
+                let resp = transport.send_recv(&build_vial_get_encoder(layer as u8, enc_idx))?;
+                let raw = parse_vial_encoder(&resp);
+                layer_encoders.push(EncoderBinding {
+                    encoder_index: enc_idx,
+                    clockwise: decode_keycode_for_protocol(raw.clockwise, vial_protocol),
+                    counter_clockwise: decode_keycode_for_protocol(
+                        raw.counter_clockwise,
+                        vial_protocol,
+                    ),
+                });
+            }
         }
         encoders.push(layer_encoders);
     }
@@ -352,18 +405,40 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
     let macro_state = read_macros_from_transport(transport, vial_protocol)?;
 
     // 9. Read dynamic entries (Tap Dance, Combos, Key Overrides, Alt Repeat Key)
-    let dynamic_state = read_dynamic_from_transport(transport, vial_protocol)?;
+    let dynamic_state = if is_sideloaded {
+        DynamicReadState {
+            counts: DynamicCounts::default(),
+            tap_dance: Vec::new(),
+            combos: Vec::new(),
+            key_overrides: Vec::new(),
+            alt_repeat_keys: Vec::new(),
+        }
+    } else {
+        read_dynamic_from_transport(transport, vial_protocol)?
+    };
 
     // 10. Read lighting state (QMK Backlight, QMK RGBLight, VialRGB) if declared in definition
     let lighting = read_lighting_from_transport(transport, &definition)?;
 
-    // 11. Read supported QMK Settings (when Vial protocol >= 4)
-    let (supported_qmk_settings, qmk_settings) =
-        read_qmk_settings_from_transport(transport, vial_protocol)?;
+    // 11. Read supported QMK Settings (when Vial protocol >= 4 and not sideloaded)
+    let (supported_qmk_settings, qmk_settings) = if is_sideloaded {
+        (Vec::new(), BTreeMap::new())
+    } else {
+        read_qmk_settings_from_transport(transport, vial_protocol)?
+    };
 
-    // 12. Read Vial security unlock status
-    let unlock_resp = transport.send_recv(&build_vial_get_unlock_status())?;
-    let unlock = parse_vial_unlock_status(&unlock_resp);
+    // 12. Read Vial security unlock status (VIA sideloaded keyboards are always unlocked)
+    let (unlocked, unlock_in_progress, unlock_keys) = if is_sideloaded {
+        (true, false, Vec::new())
+    } else {
+        let unlock_resp = transport.send_recv(&build_vial_get_unlock_status())?;
+        let unlock = parse_vial_unlock_status(&unlock_resp);
+        (
+            unlock.unlocked,
+            unlock.unlock_in_progress,
+            unlock.unlock_keys,
+        )
+    };
 
     Ok(KeyboardSnapshot {
         name,
@@ -373,9 +448,9 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         rows: rows as u8,
         cols: cols as u8,
         layers: layers as u8,
-        unlocked: unlock.unlocked,
-        unlock_in_progress: unlock.unlock_in_progress,
-        unlock_keys: unlock.unlock_keys,
+        unlocked,
+        unlock_in_progress,
+        unlock_keys,
         definition_bytes: total_size,
         layout_options_value,
         layout_options,
@@ -397,6 +472,7 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         lighting,
         supported_qmk_settings,
         qmk_settings,
+        is_sideloaded,
     })
 }
 
@@ -421,7 +497,9 @@ fn read_qmk_settings_from_transport<T: HidTransport>(
             let qsid = u16::from_le_bytes([pair[0], pair[1]]);
             if qsid == 0xFFFF {
                 saw_end = true;
-            } else if !supported.contains(&qsid) {
+                break;
+            }
+            if !supported.contains(&qsid) {
                 supported.push(qsid);
             }
             if qsid > next_cur {
@@ -511,7 +589,9 @@ fn read_lighting_from_transport<T: HidTransport>(
                     let val = u16::from_le_bytes([pair[0], pair[1]]);
                     if val == 0xFFFF {
                         saw_end = true;
-                    } else if !ids.contains(&val) {
+                        break;
+                    }
+                    if !ids.contains(&val) {
                         ids.push(val);
                     }
                     if val > next_max {
@@ -686,6 +766,7 @@ fn read_macros_from_transport<T: HidTransport>(
 pub struct VialKeyboard<T: HidTransport> {
     transport: T,
     snapshot: KeyboardSnapshot,
+    sideload_definition: Option<Value>,
 }
 
 impl<T: HidTransport> VialKeyboard<T> {
@@ -695,6 +776,17 @@ impl<T: HidTransport> VialKeyboard<T> {
         Ok(Self {
             transport,
             snapshot,
+            sideload_definition: None,
+        })
+    }
+
+    /// Opens a keyboard session using a sideloaded VIA `.json` layout definition.
+    pub fn open_with_sideload(mut transport: T, definition: Value) -> Result<Self, VialError> {
+        let snapshot = inspect_keyboard_with_sideload(&mut transport, Some(definition.clone()))?;
+        Ok(Self {
+            transport,
+            snapshot,
+            sideload_definition: Some(definition),
         })
     }
 
@@ -710,7 +802,8 @@ impl<T: HidTransport> VialKeyboard<T> {
 
     /// Re-reads the full keyboard snapshot from the device.
     pub fn reload(&mut self) -> Result<&KeyboardSnapshot, VialError> {
-        self.snapshot = inspect_keyboard(&mut self.transport)?;
+        self.snapshot =
+            inspect_keyboard_with_sideload(&mut self.transport, self.sideload_definition.clone())?;
         Ok(&self.snapshot)
     }
 
@@ -1410,5 +1503,47 @@ mod tests {
         );
         assert_eq!(kb.snapshot().encoders[0][0].clockwise.qmk_id, "KC_MPLY");
         assert_eq!(kb.snapshot().layout_options_value, Some(1));
+    }
+
+    #[test]
+    fn lighting_and_qmk_settings_round_trip_and_reset_on_mock() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        assert_eq!(kb.snapshot().supported_qmk_settings.len(), 21);
+
+        let lighting = kb
+            .set_lighting(LightingUpdate::VialRgbMode { mode: 13 })
+            .expect("set rgb mode");
+        assert_eq!(lighting.vialrgb.as_ref().unwrap().mode, 13);
+
+        let lighting = kb
+            .set_lighting(LightingUpdate::VialRgbSpeed { value: 210 })
+            .expect("set rgb speed");
+        assert_eq!(lighting.vialrgb.as_ref().unwrap().speed, 210);
+
+        let lighting = kb
+            .set_lighting(LightingUpdate::VialRgbColor {
+                hue: 42,
+                sat: 200,
+                val: 160,
+            })
+            .expect("set rgb color");
+        let vrgb = lighting.vialrgb.as_ref().unwrap();
+        assert_eq!((vrgb.hue, vrgb.sat, vrgb.val), (42, 200, 160));
+        kb.save_lighting().expect("save lighting");
+
+        assert_eq!(kb.set_qmk_setting(7, 240).expect("set tapping term"), 240);
+
+        kb.reload().expect("reload");
+        let vrgb_after = kb.snapshot().lighting.vialrgb.as_ref().unwrap();
+        assert_eq!(vrgb_after.mode, 13);
+        assert_eq!(vrgb_after.speed, 210);
+        assert_eq!(
+            (vrgb_after.hue, vrgb_after.sat, vrgb_after.val),
+            (42, 200, 160)
+        );
+        assert_eq!(kb.snapshot().qmk_settings.get(&7).copied(), Some(240));
+
+        let reset = kb.reset_qmk_settings().expect("reset qmk settings");
+        assert_eq!(reset.get(&7).copied(), Some(200));
     }
 }

@@ -181,15 +181,18 @@ public sealed partial class MainWindow : Window
         bool readOnly = IsReadOnlyActive;
         bool hasSession = _sessionId.HasValue && _currentSnapshot is not null;
 
-        bool canLockOrUnlock = hasSession && !readOnly;
+        bool isSideloaded = _currentSnapshot?.IsSideloaded == true;
+        bool canLockOrUnlock = hasSession && !readOnly && !isSideloaded;
         LockActionButton.IsEnabled = canLockOrUnlock;
         MatrixUnlockButton.IsEnabled = canLockOrUnlock;
 
         string lockTip = !hasSession
             ? "Connect or select a keyboard first."
-            : (readOnly
-                ? "Turn off Read-Only Safety to unlock or lock this keyboard."
-                : (_currentSnapshot!.Unlocked ? "Re-lock the keyboard." : "Start the Vial security unlock sequence."));
+            : (isSideloaded
+                ? "VIA sideloaded keyboards do not have a Vial security lock."
+                : (readOnly
+                    ? "Turn off Read-Only Safety to unlock or lock this keyboard."
+                    : (_currentSnapshot!.Unlocked ? "Re-lock the keyboard." : "Start the Vial security unlock sequence.")));
         ToolTipService.SetToolTip(LockActionTooltipWrapper, lockTip);
         ToolTipService.SetToolTip(MatrixUnlockTooltipWrapper, lockTip);
 
@@ -221,7 +224,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_currentSnapshot.Unlocked)
+        if (_currentSnapshot.IsSideloaded)
+        {
+            LockActionButton.Content = "VIA · Unlocked";
+            MatrixLockedBanner.Visibility = Visibility.Collapsed;
+            MacroEditor.SetUnlocked(true);
+        }
+        else if (_currentSnapshot.Unlocked)
         {
             LockActionButton.Content = "Unlocked · Lock";
             MatrixLockedBanner.Visibility = Visibility.Collapsed;
@@ -381,7 +390,7 @@ public sealed partial class MainWindow : Window
         await LoadSelectedDeviceAsync();
     }
 
-    private async Task LoadSelectedDeviceAsync()
+    private async Task LoadSelectedDeviceAsync(string? sideloadJsonPath = null)
     {
         int idx = DeviceComboBox.SelectedIndex;
         if (idx < 0 || idx >= _deviceEntries.Count)
@@ -412,9 +421,18 @@ public sealed partial class MainWindow : Window
                     await Task.Run(() => VialCoreClient.CloseSession(oldSessionId.Value));
                 }
 
-                opened = isMock
-                    ? await Task.Run(VialCoreClient.OpenMock)
-                    : await Task.Run(() => VialCoreClient.OpenDevice(entry.Path));
+                if (!string.IsNullOrEmpty(sideloadJsonPath))
+                {
+                    opened = isMock
+                        ? await Task.Run(() => VialCoreClient.OpenMockSideload(sideloadJsonPath))
+                        : await Task.Run(() => VialCoreClient.OpenDeviceSideload(entry.Path, sideloadJsonPath));
+                }
+                else
+                {
+                    opened = isMock
+                        ? await Task.Run(VialCoreClient.OpenMock)
+                        : await Task.Run(() => VialCoreClient.OpenDevice(entry.Path));
+                }
             }
             finally
             {
@@ -480,8 +498,9 @@ public sealed partial class MainWindow : Window
                 _sessionLock,
                 IsReadOnlyActive);
 
-            KeyboardMetaText.Text =
-                $"{opened.Snapshot.Name} · {opened.Snapshot.Rows}×{opened.Snapshot.Cols} · VIA v{opened.Snapshot.ViaProtocol} / Vial v{opened.Snapshot.VialProtocol}";
+            KeyboardMetaText.Text = opened.Snapshot.IsSideloaded
+                ? $"{opened.Snapshot.Name} · {opened.Snapshot.Rows}×{opened.Snapshot.Cols} · VIA v{opened.Snapshot.ViaProtocol} · Sideloaded JSON"
+                : $"{opened.Snapshot.Name} · {opened.Snapshot.Rows}×{opened.Snapshot.Cols} · VIA v{opened.Snapshot.ViaProtocol} / Vial v{opened.Snapshot.VialProtocol}";
             SelectedKeyTitle.Text = "Click any key or rotary encoder above to select it.";
             SelectedKeySubtitle.Text = string.Empty;
 
@@ -494,9 +513,11 @@ public sealed partial class MainWindow : Window
             UpdateSafetyUi();
             SyncMatrixPollingState();
 
-            StatusText.Text = isMock
-                ? "Loaded virtual keyboard (safe offline mode — editing enabled)."
-                : $"Loaded {opened.Snapshot.Name} with Read-Only Safety ON.";
+            StatusText.Text = !string.IsNullOrEmpty(sideloadJsonPath)
+                ? $"Sideloaded VIA JSON for {opened.Snapshot.Name}" + (isMock ? " (virtual mode)." : " with Read-Only Safety ON.")
+                : (isMock
+                    ? "Loaded virtual keyboard (safe offline mode — editing enabled)."
+                    : $"Loaded {opened.Snapshot.Name} with Read-Only Safety ON.");
         }
         catch (Exception ex)
         {
@@ -1148,7 +1169,13 @@ public sealed partial class MainWindow : Window
 
         ulong sid = _sessionId.Value;
 
-        if (_currentSnapshot.Unlocked)
+        if (_currentSnapshot.IsSideloaded)
+        {
+            LockActionButton.Content = "VIA · Unlocked";
+            MatrixLockedBanner.Visibility = Visibility.Collapsed;
+            MacroEditor.SetUnlocked(true);
+        }
+        else if (_currentSnapshot.Unlocked)
         {
             StopUnlockPolling(clearHighlights: true);
             StopMatrixPolling();
@@ -1702,6 +1729,24 @@ public sealed partial class MainWindow : Window
         char[] invalid = Path.GetInvalidFileNameChars();
         string cleaned = new string(name.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim();
         return string.IsNullOrEmpty(cleaned) ? "keyboard" : cleaned;
+    }
+
+    private async void SideloadJsonButton_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+        };
+        picker.FileTypeFilter.Add(".json");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+        StorageFile? file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        await LoadSelectedDeviceAsync(sideloadJsonPath: file.Path);
     }
 
     private void BackdropComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

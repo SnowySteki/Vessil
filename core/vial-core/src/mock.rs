@@ -286,6 +286,52 @@ impl MockVialKeyboard {
         }
     }
 
+    /// Creates a safe virtual VIA keyboard sized to match a sideloaded VIA `.json` file.
+    pub fn for_sideload_definition(definition: &serde_json::Value) -> Result<Self, VialError> {
+        let rows = definition
+            .get("matrix")
+            .and_then(|m| m.get("rows"))
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| VialError::InvalidLayout("Missing matrix.rows in VIA JSON".into()))?
+            as usize;
+        let cols = definition
+            .get("matrix")
+            .and_then(|m| m.get("cols"))
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| VialError::InvalidLayout("Missing matrix.cols in VIA JSON".into()))?
+            as usize;
+        if rows == 0 || cols == 0 || rows > 64 || cols > 64 {
+            return Err(VialError::InvalidLayout(format!(
+                "Unsupported matrix size {rows}x{cols} in VIA JSON"
+            )));
+        }
+
+        let mut mock = Self::new();
+        mock.rows = rows;
+        mock.cols = cols;
+        mock.layers = 2;
+        mock.vial_protocol = 0;
+        mock.unlocked = true;
+        mock.macro_buffer.fill(0);
+        mock.pressed_matrix = vec![vec![false; cols]; rows];
+        // Fill Layer 0 with sequential A..Z/1..0 keycodes so keys look clear on canvas.
+        let mut layer0 = vec![vec![0x0004u16; cols]; rows];
+        let mut next_kc: u16 = 0x0004;
+        for row in &mut layer0 {
+            for cell in row {
+                *cell = next_kc;
+                next_kc = if next_kc >= 0x0027 {
+                    0x0004
+                } else {
+                    next_kc + 1
+                };
+            }
+        }
+        let layer1 = vec![vec![0x0001u16; cols]; rows];
+        mock.keymap = vec![layer0, layer1];
+        Ok(mock)
+    }
+
     /// Simulates pressing or releasing a physical switch on the virtual keyboard.
     pub fn set_matrix_key(&mut self, row: u8, col: u8, pressed: bool) -> Result<(), VialError> {
         let r = row as usize;

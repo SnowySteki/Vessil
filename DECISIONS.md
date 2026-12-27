@@ -60,6 +60,11 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Encoding macros in C#:* Would duplicate firmware bytecode rules when building the future macOS AppKit UI.
 - **Why:** Keeps firmware byte logic shared and unit-tested in Rust while avoiding invasive OS-wide keyloggers.
 
+## 2026-12-27 — Bundled QMK Settings Schema & VIA JSON Sideloading
+
+- **Decision:** Bundle the upstream 7-tab `qmk_settings.json` metadata directly inside `core/vial-core/src/qmk_settings.rs` so both WinUI 3 and future macOS AppKit receive the exact same settings schema via `vial-ffi`. Support VIA JSON sideloading via `inspect_keyboard_with_sideload` with a 4 MiB file cap and safe offline mock testing (`MockVialKeyboard::for_sideload_definition`).
+- **Why:** Keeps one single source of truth in Rust with zero extra resource files to copy or lose in portable builds.
+
 ## Open Decisions
 
 - **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**. We are writing this implementation cleanly from the public protocol structure, and we should confirm the exact license before publishing or distributing binaries.

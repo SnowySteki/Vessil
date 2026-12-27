@@ -34,7 +34,13 @@ public static class VialCoreClient
     private static extern IntPtr vial_open_mock_json();
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_open_mock_sideload_json(byte[] jsonPathUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_open_device_json(byte[] pathUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_open_device_sideload_json(byte[] devicePathUtf8, byte[] jsonPathUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_close_session_json(ulong sessionId);
@@ -190,11 +196,28 @@ public static class VialCoreClient
     public static SessionOpenResultDto OpenMock() =>
         UnwrapEnvelope<SessionOpenResultDto>(TakeAndFreeString(vial_open_mock_json()));
 
+    public static SessionOpenResultDto OpenMockSideload(string jsonPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jsonPath);
+        return UnwrapEnvelope<SessionOpenResultDto>(
+            TakeAndFreeString(vial_open_mock_sideload_json(ToUtf8NullTerminated(jsonPath))));
+    }
+
     public static SessionOpenResultDto OpenDevice(string devicePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(devicePath);
         return UnwrapEnvelope<SessionOpenResultDto>(
             TakeAndFreeString(vial_open_device_json(ToUtf8NullTerminated(devicePath))));
+    }
+
+    public static SessionOpenResultDto OpenDeviceSideload(string devicePath, string jsonPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(devicePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(jsonPath);
+        return UnwrapEnvelope<SessionOpenResultDto>(
+            TakeAndFreeString(vial_open_device_sideload_json(
+                ToUtf8NullTerminated(devicePath),
+                ToUtf8NullTerminated(jsonPath))));
     }
 
     public static bool CloseSession(ulong sessionId) =>

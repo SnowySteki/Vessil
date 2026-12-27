@@ -648,4 +648,53 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn vil_backup_restores_dynamic_entries_and_qmk_settings() {
+        use crate::keycodes::decode_keycode_for_protocol;
+
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+
+        let mut td = kb.snapshot().tap_dance[2].clone();
+        td.on_tap = decode_keycode_for_protocol(0x0004, 6);
+        td.tapping_term = 250;
+        kb.set_tap_dance(2, td.clone()).expect("set td");
+
+        let mut combo = kb.snapshot().combos[2].clone();
+        combo.key1 = decode_keycode_for_protocol(0x0004, 6);
+        combo.key2 = decode_keycode_for_protocol(0x0005, 6);
+        combo.output = decode_keycode_for_protocol(0x0028, 6);
+        kb.set_combo(2, combo.clone()).expect("set combo");
+
+        let mut ko = kb.snapshot().key_overrides[2].clone();
+        ko.trigger = decode_keycode_for_protocol(0x002A, 6);
+        ko.replacement = decode_keycode_for_protocol(0x004C, 6);
+        ko.trigger_mods = 0x02;
+        ko.options = 0x80;
+        kb.set_key_override(2, ko.clone()).expect("set ko");
+
+        let mut arep = kb.snapshot().alt_repeat_keys[2].clone();
+        arep.keycode = decode_keycode_for_protocol(0x0006, 6);
+        arep.alt_keycode = decode_keycode_for_protocol(0x0007, 6);
+        arep.options = 0x08;
+        kb.set_alt_repeat_key(2, arep.clone()).expect("set arep");
+
+        kb.set_qmk_setting(7, 235).expect("set tapping term");
+
+        let exported = export_vil_to_string(kb.snapshot()).expect("export vil");
+        let parsed = parse_vil_str(&exported).expect("parse vil");
+
+        let mut fresh = VialKeyboard::open(MockVialKeyboard::new()).expect("open fresh mock");
+        let summary = apply_vil_backup(&mut fresh, &parsed, false).expect("apply backup");
+        assert_eq!(summary.tap_dances_updated, 1);
+        assert_eq!(summary.combos_updated, 1);
+        assert_eq!(summary.key_overrides_updated, 1);
+        assert_eq!(summary.alt_repeat_keys_updated, 1);
+        assert_eq!(summary.settings_updated, 1);
+        assert_eq!(fresh.snapshot().tap_dance[2], td);
+        assert_eq!(fresh.snapshot().combos[2], combo);
+        assert_eq!(fresh.snapshot().key_overrides[2], ko);
+        assert_eq!(fresh.snapshot().alt_repeat_keys[2], arep);
+        assert_eq!(fresh.snapshot().qmk_settings.get(&7).copied(), Some(235));
+    }
 }

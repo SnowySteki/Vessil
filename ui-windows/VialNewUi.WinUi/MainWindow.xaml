@@ -34,7 +34,7 @@
                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <TextBlock
-                        Text="Step 4A · Macros"
+                        Text="Step 4 · v2 Parity"
                         FontSize="10"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Border>
@@ -52,6 +52,7 @@
             BorderThickness="1">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -120,9 +121,19 @@
                         Click="LoadVilButton_Click" />
                 </Border>
 
+                <Button
+                    x:Name="SideloadJsonButton"
+                    Grid.Column="5"
+                    Content="Sideload JSON"
+                    Height="32"
+                    Padding="12,0"
+                    VerticalAlignment="Center"
+                    ToolTipService.ToolTip="Load a local VIA .json keyboard layout for the selected device (or Virtual Test Keyboard)."
+                    Click="SideloadJsonButton_Click" />
+
                 <!-- Safety & Lock group -->
                 <Border
-                    Grid.Column="6"
+                    Grid.Column="7"
                     Background="Transparent"
                     VerticalAlignment="Center"
                     ToolTipService.ToolTip="Safety toggle: when Read-Only is ON, no edits, unlocks, or .vil restores are sent to the keyboard.">
@@ -140,7 +151,7 @@
 
                 <Border
                     x:Name="LockActionTooltipWrapper"
-                    Grid.Column="7"
+                    Grid.Column="8"
                     Background="Transparent"
                     VerticalAlignment="Center">
                     <Button
@@ -153,7 +164,7 @@
                 </Border>
 
                 <Border
-                    Grid.Column="8"
+                    Grid.Column="9"
                     Width="1"
                     Height="20"
                     Margin="4,0"
@@ -163,7 +174,7 @@
                 <!-- Backdrop selector -->
                 <ComboBox
                     x:Name="BackdropComboBox"
-                    Grid.Column="9"
+                    Grid.Column="10"
                     Width="136"
                     Height="32"
                     VerticalAlignment="Center"

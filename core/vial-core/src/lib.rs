@@ -31,7 +31,8 @@ pub use dynamic::{
 pub use error::VialError;
 pub use hid::{list_vial_devices, DeviceInfo, RealHidTransport};
 pub use keyboard::{
-    inspect_keyboard, EncoderBinding, KeyboardSnapshot, LayoutOption, VialKeyboard,
+    inspect_keyboard, inspect_keyboard_with_sideload, load_sideload_json_file, EncoderBinding,
+    KeyboardSnapshot, LayoutOption, VialKeyboard,
 };
 pub use keycodes::{
     basic_keycode_printable_char, decode_keycode, decode_keycode_for_protocol, keycode_catalog,

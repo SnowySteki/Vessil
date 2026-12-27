@@ -138,6 +138,25 @@ fn print_snapshot(snap: &KeyboardSnapshot) {
         "Dynamic:       {} TD / {} Combo / {} Override / {} AltRep",
         snap.tap_dance_count, snap.combo_count, snap.key_override_count, snap.alt_repeat_key_count
     );
+    let mut light_parts = Vec::new();
+    if snap.lighting.vialrgb.is_some() {
+        light_parts.push("VialRGB");
+    }
+    if snap.lighting.rgblight.is_some() {
+        light_parts.push("RGBLight");
+    }
+    if snap.lighting.backlight.is_some() {
+        light_parts.push("Backlight");
+    }
+    if !light_parts.is_empty() {
+        println!("Lighting:      {}", light_parts.join(" + "));
+    }
+    if !snap.supported_qmk_settings.is_empty() {
+        println!(
+            "QMK Settings:  {} supported",
+            snap.supported_qmk_settings.len()
+        );
+    }
     println!(
         "Security:      {} (unlock keys: {:?})",
         lock_state, snap.unlock_keys
