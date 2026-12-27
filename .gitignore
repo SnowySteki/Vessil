@@ -1,0 +1,25 @@
+# Build outputs (Rust)
+target/
+
+# Build outputs (future Windows WinUI 3 UI)
+ui-windows/**/bin/
+ui-windows/**/obj/
+.vs/
+*.user
+*.pdb
+
+# Build outputs (future macOS AppKit UI)
+ui-macos/**/build/
+.DS_Store
+
+# Secrets & local environment
+.env
+.env.*
+
+# Private test files (never commit personal data)
+test-files/
+
+# Local AI workflow docs
+AGENTS.md
+TODO.md
+CONVERSATIONS.md
