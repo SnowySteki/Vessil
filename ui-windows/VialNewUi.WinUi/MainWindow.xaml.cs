@@ -2,11 +2,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Controls;
 using VialNewUi.WinUi.Native;
@@ -36,6 +38,23 @@ public sealed partial class MainWindow : Window
     private const int MdtEffectiveDpi = 0;
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaUseImmersiveDarkModeFallback = 19;
+
+    // Win32 subclass constants used to block system/navigation keys while Matrix Tester is open.
+    private const nuint MatrixInputSubclassId = 0x5649414C;
+    private const uint WmNcDestroy = 0x0082;
+    private const uint WmKeyDown = 0x0100;
+    private const uint WmKeyUp = 0x0101;
+    private const uint WmChar = 0x0102;
+    private const uint WmSysKeyDown = 0x0104;
+    private const uint WmSysKeyUp = 0x0105;
+    private const uint WmSysChar = 0x0106;
+    private const uint WmSysCommand = 0x0112;
+    private const uint WmMenuChar = 0x0120;
+    private const nuint ScClose = 0xF060;
+    private const nuint ScKeyMenu = 0xF100;
+    private const nint MncCloseResult = 1 << 16;
+    private const int VkMenu = 0x12;
+    private const int VkF4 = 0x73;
 
     // Responsive keycode palette sizing constants (even pixel numbers).
     private const double PaletteGapPx = 4.0;
@@ -90,6 +109,20 @@ public sealed partial class MainWindow : Window
     private bool _initialized;
     private double _startupMs;
     private XamlRoot? _subscribedXamlRoot;
+    private int _openDialogCount;
+    private readonly KeyEventHandler _matrixPreviewKeyDownHandler;
+    private readonly KeyEventHandler _matrixPreviewKeyUpHandler;
+    private readonly KeyEventHandler _matrixKeyDownHandler;
+    private readonly KeyEventHandler _matrixKeyUpHandler;
+    private SubclassProc? _windowSubclassProc;
+    private nint _subclassHwnd;
+    private bool _subclassInstalled;
+
+    private bool IsMatrixInputSuppressed =>
+        _initialized
+        && !_isClosing
+        && MainTabs.SelectedItem == TabMatrixTester
+        && _openDialogCount == 0;
 
     public MainWindow(Stopwatch startupTimer, SmokeTestOptions? smokeTest = null)
     {
@@ -131,6 +164,23 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.Loaded += RootGrid_Loaded;
         Closed += MainWindow_Closed;
+
+        // Defense-in-depth keyboard shield so Tab, Alt, F10, arrows, and other keys
+        // cannot interact with the UI while the Matrix Tester tab is active.
+        _matrixPreviewKeyDownHandler = RootGrid_SuppressMatrixKey;
+        _matrixPreviewKeyUpHandler = RootGrid_SuppressMatrixKey;
+        _matrixKeyDownHandler = RootGrid_SuppressMatrixKey;
+        _matrixKeyUpHandler = RootGrid_SuppressMatrixKey;
+        RootGrid.AddHandler(UIElement.PreviewKeyDownEvent, _matrixPreviewKeyDownHandler, handledEventsToo: true);
+        RootGrid.AddHandler(UIElement.PreviewKeyUpEvent, _matrixPreviewKeyUpHandler, handledEventsToo: true);
+        RootGrid.AddHandler(UIElement.KeyDownEvent, _matrixKeyDownHandler, handledEventsToo: true);
+        RootGrid.AddHandler(UIElement.KeyUpEvent, _matrixKeyUpHandler, handledEventsToo: true);
+        RootGrid.CharacterReceived += RootGrid_CharacterReceived;
+        RootGrid.ProcessKeyboardAccelerators += RootGrid_ProcessKeyboardAccelerators;
+        RootGrid.ContextRequested += RootGrid_ContextRequested;
+        FocusManager.GettingFocus += FocusManager_GettingFocus;
+        Activated += MainWindow_Activated;
+        InstallWindowSubclass();
     }
 
     private async void RootGrid_Loaded(object sender, RoutedEventArgs e)
@@ -206,6 +256,18 @@ public sealed partial class MainWindow : Window
         _isClosing = true;
 
         PersistCurrentSettings();
+
+        AccessKeyManager.AreKeyTipsEnabled = true;
+        UninstallWindowSubclass();
+        RootGrid.RemoveHandler(UIElement.PreviewKeyDownEvent, _matrixPreviewKeyDownHandler);
+        RootGrid.RemoveHandler(UIElement.PreviewKeyUpEvent, _matrixPreviewKeyUpHandler);
+        RootGrid.RemoveHandler(UIElement.KeyDownEvent, _matrixKeyDownHandler);
+        RootGrid.RemoveHandler(UIElement.KeyUpEvent, _matrixKeyUpHandler);
+        RootGrid.CharacterReceived -= RootGrid_CharacterReceived;
+        RootGrid.ProcessKeyboardAccelerators -= RootGrid_ProcessKeyboardAccelerators;
+        RootGrid.ContextRequested -= RootGrid_ContextRequested;
+        FocusManager.GettingFocus -= FocusManager_GettingFocus;
+        Activated -= MainWindow_Activated;
 
         _usbPollTimer.Stop();
         _unlockPollTimer.Stop();
@@ -371,11 +433,19 @@ public sealed partial class MainWindow : Window
             : (_isMockSession
                 ? "Editing enabled on Virtual Test Keyboard."
                 : "Editing enabled on connected keyboard. Clicks on keycodes write immediately.");
+        QueueFocusMatrixSinkIfActive();
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
-        await RefreshDevicesAsync(autoSelectHardware: false);
+        try
+        {
+            await RefreshDevicesAsync(autoSelectHardware: false);
+        }
+        finally
+        {
+            QueueFocusMatrixSinkIfActive();
+        }
     }
 
     private async Task RefreshDevicesAsync(bool autoSelectHardware)
@@ -1365,6 +1435,10 @@ public sealed partial class MainWindow : Window
         {
             StatusText.Text = $"Could not start unlock: {ex.Message}";
         }
+        finally
+        {
+            QueueFocusMatrixSinkIfActive();
+        }
     }
 
     private void ShowUnlockHighlights()
@@ -1433,6 +1507,7 @@ public sealed partial class MainWindow : Window
         StopUnlockPolling(clearHighlights: true);
         UpdateSafetyUi();
         StatusText.Text = "Stopped waiting for unlock.";
+        QueueFocusMatrixSinkIfActive();
     }
 
     private void StopUnlockPolling(bool clearHighlights)
@@ -1668,6 +1743,7 @@ public sealed partial class MainWindow : Window
         }
         MatrixCanvas.UpdateMatrixState(null, _testedMatrixKeys);
         UpdateMatrixTestedCounter();
+        QueueFocusMatrixSinkIfActive();
     }
 
     private void UpdateMatrixTestedCounter()
@@ -1683,38 +1759,45 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var picker = new FileSavePicker
-        {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = $"{SanitizeFileName(_currentSnapshot.Name)}.vil"
-        };
-        picker.FileTypeChoices.Add("Vial Backup", [".vil"]);
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-
-        StorageFile? file = await picker.PickSaveFileAsync();
-        if (file is null)
-        {
-            return;
-        }
-
-        ulong sid = _sessionId.Value;
         try
         {
-            await _sessionLock.WaitAsync();
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"{SanitizeFileName(_currentSnapshot.Name)}.vil"
+            };
+            picker.FileTypeChoices.Add("Vial Backup", [".vil"]);
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+            StorageFile? file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            ulong sid = _sessionId.Value;
             try
             {
-                await Task.Run(() => VialCoreClient.SaveVil(sid, file.Path));
+                await _sessionLock.WaitAsync();
+                try
+                {
+                    await Task.Run(() => VialCoreClient.SaveVil(sid, file.Path));
+                }
+                finally
+                {
+                    _sessionLock.Release();
+                }
+                StatusText.Text = $"Saved backup to {file.Name}.";
             }
-            finally
+            catch (Exception ex)
             {
-                _sessionLock.Release();
+                ShowError($"Could not save .vil backup: {ex.Message}");
+                StatusText.Text = "Failed to save .vil backup.";
             }
-            StatusText.Text = $"Saved backup to {file.Name}.";
         }
-        catch (Exception ex)
+        finally
         {
-            ShowError($"Could not save .vil backup: {ex.Message}");
-            StatusText.Text = "Failed to save .vil backup.";
+            QueueFocusMatrixSinkIfActive();
         }
     }
 
@@ -1727,111 +1810,129 @@ public sealed partial class MainWindow : Window
         if (IsReadOnlyActive)
         {
             StatusText.Text = "Read-Only Safety is ON — turn it off to restore a .vil backup.";
+            QueueFocusMatrixSinkIfActive();
             return;
         }
 
-        var picker = new FileOpenPicker
-        {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
-        };
-        picker.FileTypeFilter.Add(".vil");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-
-        StorageFile? file = await picker.PickSingleFileAsync();
-        if (file is null)
-        {
-            return;
-        }
-
-        if (!_isMockSession)
-        {
-            var confirm = new ContentDialog
-            {
-                Title = "Restore .vil Backup?",
-                Content = $"This will write any changed keys, encoders, and layout options from '{file.Name}' directly to {_currentSnapshot.Name}.",
-                PrimaryButtonText = "Restore",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close,
-                RequestedTheme = RootGrid.ActualTheme,
-                XamlRoot = RootGrid.XamlRoot
-            };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
-            {
-                return;
-            }
-        }
-
-        ulong sid = _sessionId.Value;
         try
         {
-            LoadVilResultDto result;
-            await _sessionLock.WaitAsync();
-            try
+            var picker = new FileOpenPicker
             {
-                result = await Task.Run(() => VialCoreClient.LoadVil(sid, file.Path, ignoreUid: false));
-            }
-            finally
-            {
-                _sessionLock.Release();
-            }
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+            };
+            picker.FileTypeFilter.Add(".vil");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
 
-            if (_sessionId != sid)
+            StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is null)
             {
                 return;
             }
 
-            _currentSnapshot = result.Snapshot;
-            InitLayoutOptionValues(result.Snapshot);
-            BuildLayoutOptionsUi(result.Snapshot);
-            KeyboardCanvas.SetKeyboard(result.Snapshot, _activeLayer, _selectedLayoutOptions);
-            MatrixCanvas.SetKeyboard(result.Snapshot, 0, _selectedLayoutOptions);
-            MacroEditor.UpdateFromSnapshot(result.Snapshot);
-            DynamicEntriesView.UpdateFromSnapshot(result.Snapshot);
-            QmkSettingsView.UpdateFromSnapshot(result.Snapshot);
+            if (!_isMockSession)
+            {
+                var confirm = new ContentDialog
+                {
+                    Title = "Restore .vil Backup?",
+                    Content = $"This will write any changed keys, encoders, and layout options from '{file.Name}' directly to {_currentSnapshot.Name}.",
+                    PrimaryButtonText = "Restore",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    RequestedTheme = RootGrid.ActualTheme,
+                    XamlRoot = RootGrid.XamlRoot
+                };
+                _openDialogCount++;
+                ContentDialogResult confirmResult;
+                try
+                {
+                    confirmResult = await confirm.ShowAsync();
+                }
+                finally
+                {
+                    _openDialogCount--;
+                }
+                if (confirmResult != ContentDialogResult.Primary)
+                {
+                    return;
+                }
+            }
 
-            RestoreSummaryDto s = result.Summary;
-            List<string> parts =
-            [
-                $"{s.KeysUpdated} keys",
-                $"{s.EncodersUpdated} encoders"
-            ];
-            if (s.LayoutOptionsUpdated)
+            ulong sid = _sessionId.Value;
+            try
             {
-                parts.Add("layout options");
+                LoadVilResultDto result;
+                await _sessionLock.WaitAsync();
+                try
+                {
+                    result = await Task.Run(() => VialCoreClient.LoadVil(sid, file.Path, ignoreUid: false));
+                }
+                finally
+                {
+                    _sessionLock.Release();
+                }
+
+                if (_sessionId != sid)
+                {
+                    return;
+                }
+
+                _currentSnapshot = result.Snapshot;
+                InitLayoutOptionValues(result.Snapshot);
+                BuildLayoutOptionsUi(result.Snapshot);
+                KeyboardCanvas.SetKeyboard(result.Snapshot, _activeLayer, _selectedLayoutOptions);
+                MatrixCanvas.SetKeyboard(result.Snapshot, 0, _selectedLayoutOptions);
+                MacroEditor.UpdateFromSnapshot(result.Snapshot);
+                DynamicEntriesView.UpdateFromSnapshot(result.Snapshot);
+                QmkSettingsView.UpdateFromSnapshot(result.Snapshot);
+
+                RestoreSummaryDto s = result.Summary;
+                List<string> parts =
+                [
+                    $"{s.KeysUpdated} keys",
+                    $"{s.EncodersUpdated} encoders"
+                ];
+                if (s.LayoutOptionsUpdated)
+                {
+                    parts.Add("layout options");
+                }
+                if (s.MacrosUpdated > 0)
+                {
+                    parts.Add($"{s.MacrosUpdated} macros");
+                }
+                if (s.TapDancesUpdated > 0)
+                {
+                    parts.Add($"{s.TapDancesUpdated} tap dances");
+                }
+                if (s.CombosUpdated > 0)
+                {
+                    parts.Add($"{s.CombosUpdated} combos");
+                }
+                if (s.KeyOverridesUpdated > 0)
+                {
+                    parts.Add($"{s.KeyOverridesUpdated} overrides");
+                }
+                if (s.AltRepeatKeysUpdated > 0)
+                {
+                    parts.Add($"{s.AltRepeatKeysUpdated} alt repeats");
+                }
+                if (s.SettingsUpdated > 0)
+                {
+                    parts.Add($"{s.SettingsUpdated} settings");
+                }
+                string tail = s.MacrosSkippedLocked
+                    ? " (unlock keyboard to restore macros)."
+                    : (s.SkippedOutOfBounds > 0 ? $" ({s.SkippedOutOfBounds} out-of-bounds skipped)." : ".");
+                StatusText.Text = $"Restored {string.Join(", ", parts)}{tail}";
             }
-            if (s.MacrosUpdated > 0)
+            catch (Exception ex)
             {
-                parts.Add($"{s.MacrosUpdated} macros");
+                ShowError($"Could not load .vil backup: {ex.Message}");
+                StatusText.Text = "Failed to restore .vil backup.";
             }
-            if (s.TapDancesUpdated > 0)
-            {
-                parts.Add($"{s.TapDancesUpdated} tap dances");
-            }
-            if (s.CombosUpdated > 0)
-            {
-                parts.Add($"{s.CombosUpdated} combos");
-            }
-            if (s.KeyOverridesUpdated > 0)
-            {
-                parts.Add($"{s.KeyOverridesUpdated} overrides");
-            }
-            if (s.AltRepeatKeysUpdated > 0)
-            {
-                parts.Add($"{s.AltRepeatKeysUpdated} alt repeats");
-            }
-            if (s.SettingsUpdated > 0)
-            {
-                parts.Add($"{s.SettingsUpdated} settings");
-            }
-            string tail = s.MacrosSkippedLocked
-                ? " (unlock keyboard to restore macros)."
-                : (s.SkippedOutOfBounds > 0 ? $" ({s.SkippedOutOfBounds} out-of-bounds skipped)." : ".");
-            StatusText.Text = $"Restored {string.Join(", ", parts)}{tail}";
         }
-        catch (Exception ex)
+        finally
         {
-            ShowError($"Could not load .vil backup: {ex.Message}");
-            StatusText.Text = "Failed to restore .vil backup.";
+            QueueFocusMatrixSinkIfActive();
         }
     }
 
@@ -1844,20 +1945,27 @@ public sealed partial class MainWindow : Window
 
     private async void SideloadJsonButton_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker
+        try
         {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
-        };
-        picker.FileTypeFilter.Add(".json");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+            };
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
 
-        StorageFile? file = await picker.PickSingleFileAsync();
-        if (file is null)
-        {
-            return;
+            StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await LoadSelectedDeviceAsync(sideloadJsonPath: file.Path);
         }
-
-        await LoadSelectedDeviceAsync(sideloadJsonPath: file.Path);
+        finally
+        {
+            QueueFocusMatrixSinkIfActive();
+        }
     }
 
     private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2023,6 +2131,21 @@ public sealed partial class MainWindow : Window
             ApplyTheme("system", persist: false);
             await Task.Delay(150);
 
+            // Verify Matrix Tester enables and cleanly disables keyboard UI isolation.
+            MainTabs.SelectedItem = TabMatrixTester;
+            await Task.Delay(150);
+            if (!IsMatrixInputSuppressed || AccessKeyManager.AreKeyTipsEnabled)
+            {
+                throw new InvalidOperationException("Matrix Tester keyboard isolation did not activate.");
+            }
+
+            MainTabs.SelectedItem = TabKeymap;
+            await Task.Delay(100);
+            if (IsMatrixInputSuppressed || !AccessKeyManager.AreKeyTipsEnabled)
+            {
+                throw new InvalidOperationException("Matrix Tester keyboard isolation did not deactivate.");
+            }
+
             UpdatePerfHud();
             PersistCurrentSettings();
             WriteSmokeReport(coreVersion, themeCyclesOk: true, error: null);
@@ -2111,7 +2234,168 @@ public sealed partial class MainWindow : Window
         QmkSettingsView.Visibility = isQmkSettings ? Visibility.Visible : Visibility.Collapsed;
         MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
 
+        UpdateMatrixInputIsolation(isMatrix);
         SyncMatrixPollingState();
+    }
+
+    private void ToolbarComboBox_DropDownClosed(object? sender, object e)
+    {
+        QueueFocusMatrixSinkIfActive();
+    }
+
+    private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated)
+        {
+            QueueFocusMatrixSinkIfActive();
+        }
+    }
+
+    private void RootGrid_SuppressMatrixKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (IsMatrixInputSuppressed)
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void RootGrid_CharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs args)
+    {
+        if (IsMatrixInputSuppressed)
+        {
+            args.Handled = true;
+        }
+    }
+
+    private void RootGrid_ProcessKeyboardAccelerators(UIElement sender, ProcessKeyboardAcceleratorEventArgs args)
+    {
+        if (IsMatrixInputSuppressed)
+        {
+            args.Handled = true;
+        }
+    }
+
+    private void RootGrid_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        // Block keyboard-triggered context menus (Menu/Apps key, Shift+F10) without blocking mouse right-clicks.
+        if (IsMatrixInputSuppressed && !args.TryGetPosition(RootGrid, out _))
+        {
+            args.Handled = true;
+        }
+    }
+
+    private void FocusManager_GettingFocus(object? sender, GettingFocusEventArgs args)
+    {
+        // Cancel keyboard-driven focus changes (Tab, Shift+Tab, arrow keys) while Matrix Tester is open.
+        if (IsMatrixInputSuppressed && args.InputDevice == FocusInputDeviceKind.Keyboard)
+        {
+            args.TryCancel();
+        }
+    }
+
+    private void UpdateMatrixInputIsolation(bool active)
+    {
+        AccessKeyManager.AreKeyTipsEnabled = !active;
+        if (active)
+        {
+            AccessKeyManager.ExitDisplayMode();
+            QueueFocusMatrixSinkIfActive();
+        }
+    }
+
+    private void ParkFocusOnMatrixSinkIfActive()
+    {
+        if (IsMatrixInputSuppressed && MatrixTesterView.Visibility == Visibility.Visible)
+        {
+            MatrixCanvas.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void QueueFocusMatrixSinkIfActive()
+    {
+        if (!IsMatrixInputSuppressed)
+        {
+            return;
+        }
+
+        ParkFocusOnMatrixSinkIfActive();
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, ParkFocusOnMatrixSinkIfActive);
+    }
+
+    private void InstallWindowSubclass()
+    {
+        nint hwnd = WindowNative.GetWindowHandle(this);
+        if (hwnd == 0 || _subclassInstalled)
+        {
+            return;
+        }
+
+        // Keep the delegate alive in a field so the GC never collects it while installed.
+        _windowSubclassProc = MainWindowSubclassProc;
+        if (SetWindowSubclass(hwnd, _windowSubclassProc, MatrixInputSubclassId, 0))
+        {
+            _subclassHwnd = hwnd;
+            _subclassInstalled = true;
+        }
+    }
+
+    private void UninstallWindowSubclass()
+    {
+        if (!_subclassInstalled || _subclassHwnd == 0 || _windowSubclassProc is null)
+        {
+            return;
+        }
+
+        RemoveWindowSubclass(_subclassHwnd, _windowSubclassProc, MatrixInputSubclassId);
+        _subclassInstalled = false;
+        _subclassHwnd = 0;
+        _windowSubclassProc = null;
+    }
+
+    private nint MainWindowSubclassProc(
+        nint hWnd,
+        uint uMsg,
+        nuint wParam,
+        nint lParam,
+        nuint uIdSubclass,
+        nuint dwRefData)
+    {
+        if (uMsg == WmNcDestroy)
+        {
+            UninstallWindowSubclass();
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        }
+
+        if (IsMatrixInputSuppressed)
+        {
+            if (uMsg == WmSysCommand)
+            {
+                nuint cmd = wParam & 0xFFF0;
+                if (cmd == ScKeyMenu)
+                {
+                    return 0;
+                }
+
+                // Block keyboard Alt+F4 while still letting the window close button and Close() work.
+                if (cmd == ScClose
+                    && lParam == 0
+                    && (GetKeyState(VkMenu) & 0x8000) != 0
+                    && (GetKeyState(VkF4) & 0x8000) != 0)
+                {
+                    return 0;
+                }
+            }
+            else if (uMsg == WmMenuChar)
+            {
+                return MncCloseResult;
+            }
+            else if (uMsg is WmKeyDown or WmKeyUp or WmChar or WmSysKeyDown or WmSysKeyUp or WmSysChar)
+            {
+                return 0;
+            }
+        }
+
+        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
     private DynamicEntryKind CurrentDynamicKind() => MainTabs.SelectedItem switch
@@ -2287,4 +2571,33 @@ public sealed partial class MainWindow : Window
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
+
+    private delegate nint SubclassProc(
+        nint hWnd,
+        uint uMsg,
+        nuint wParam,
+        nint lParam,
+        nuint uIdSubclass,
+        nuint dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(
+        nint hWnd,
+        SubclassProc pfnSubclass,
+        nuint uIdSubclass,
+        nuint dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveWindowSubclass(
+        nint hWnd,
+        SubclassProc pfnSubclass,
+        nuint uIdSubclass);
+
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hWnd, uint uMsg, nuint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int nVirtKey);
 }

@@ -97,7 +97,8 @@
                     Height="32"
                     VerticalAlignment="Center"
                     ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard"
-                    SelectionChanged="DeviceComboBox_SelectionChanged" />
+                    SelectionChanged="DeviceComboBox_SelectionChanged"
+                    DropDownClosed="ToolbarComboBox_DropDownClosed" />
 
                 <Button
                     x:Name="RefreshButton"
@@ -202,7 +203,8 @@
                     VerticalAlignment="Center"
                     SelectedIndex="0"
                     ToolTipService.ToolTip="App color theme (System, Light, or Dark)"
-                    SelectionChanged="ThemeComboBox_SelectionChanged">
+                    SelectionChanged="ThemeComboBox_SelectionChanged"
+                    DropDownClosed="ToolbarComboBox_DropDownClosed">
                     <ComboBoxItem Content="System" />
                     <ComboBoxItem Content="Light" />
                     <ComboBoxItem Content="Dark" />
@@ -217,7 +219,8 @@
                     VerticalAlignment="Center"
                     SelectedIndex="0"
                     ToolTipService.ToolTip="Window backdrop material"
-                    SelectionChanged="BackdropComboBox_SelectionChanged">
+                    SelectionChanged="BackdropComboBox_SelectionChanged"
+                    DropDownClosed="ToolbarComboBox_DropDownClosed">
                     <ComboBoxItem Content="Mica" />
                     <ComboBoxItem Content="Mica Alt" />
                     <ComboBoxItem Content="Desktop Acrylic" />
@@ -546,7 +549,7 @@
 
                         <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                             <TextBlock
-                                Text="Press keys on your keyboard to verify each switch. Matrix polling runs only while this tab is open."
+                                Text="Press keys on your keyboard to verify each switch. App keyboard shortcuts and focus keys are blocked while this tab is open."
                                 FontSize="12"
                                 Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                             <TextBlock
@@ -617,6 +620,11 @@
                     BorderThickness="1">
                     <controls:KeyboardCanvasControl
                         x:Name="MatrixCanvas"
+                        IsTabStop="True"
+                        UseSystemFocusVisuals="False"
+                        AllowFocusOnInteraction="True"
+                        TabFocusNavigation="Local"
+                        XYFocusKeyboardNavigation="Disabled"
                         MatrixKeyClicked="MatrixCanvas_MatrixKeyClicked" />
                 </Border>
             </Grid>
