@@ -46,7 +46,7 @@
                     BorderThickness="1">
                     <TextBlock
                         x:Name="AppVersionBadgeText"
-                        Text="v0.1.5 · Windows"
+                        Text="v0.1.6 · Windows"
                         FontSize="10"
                         VerticalAlignment="Center"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
