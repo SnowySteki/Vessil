@@ -190,6 +190,7 @@
             <SelectorBarItem x:Name="TabTapDance" Text="Tap Dance" />
             <SelectorBarItem x:Name="TabCombos" Text="Combos" />
             <SelectorBarItem x:Name="TabKeyOverrides" Text="Key Overrides" />
+            <SelectorBarItem x:Name="TabAltRepeatKey" Text="Alt Repeat" />
             <SelectorBarItem x:Name="TabQmkSettings" Text="QMK Settings" />
             <SelectorBarItem x:Name="TabMatrixTester" Text="Matrix Tester" />
         </SelectorBar>
@@ -453,6 +454,12 @@
                 Visibility="Collapsed"
                 UnlockRequested="MacroEditor_UnlockRequested"
                 MacrosSaved="MacroEditor_MacrosSaved"
+                StatusMessage="MacroEditor_StatusMessage" />
+
+            <!-- Live Dynamic Entries view (Step 4B: Tap Dance, Combos, Key Overrides, Alt Repeat Key) -->
+            <controls:DynamicEntriesControl
+                x:Name="DynamicEntriesView"
+                Visibility="Collapsed"
                 StatusMessage="MacroEditor_StatusMessage" />
 
             <!-- Live Matrix Tester view -->

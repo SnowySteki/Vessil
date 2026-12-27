@@ -93,6 +93,37 @@ public static class VialCoreClient
         uint vialProtocol);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_keycode_catalog_full_json(
+        byte layerCount,
+        byte macroCount,
+        byte tapDanceCount,
+        uint vialProtocol);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_tap_dance_json(
+        ulong sessionId,
+        byte idx,
+        byte[] entryJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_combo_json(
+        ulong sessionId,
+        byte idx,
+        byte[] entryJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_key_override_json(
+        ulong sessionId,
+        byte idx,
+        byte[] entryJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_alt_repeat_key_json(
+        ulong sessionId,
+        byte idx,
+        byte[] entryJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_parse_keycode_json(byte[] exprUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -201,6 +232,42 @@ public static class VialCoreClient
         uint vialProtocol) =>
         UnwrapEnvelope<List<KeycodeCategoryDto>>(
             TakeAndFreeString(vial_keycode_catalog_for_keyboard_json(layerCount, macroCount, vialProtocol)));
+
+    public static List<KeycodeCategoryDto> GetKeycodeCatalogFull(
+        byte layerCount,
+        byte macroCount,
+        byte tapDanceCount,
+        uint vialProtocol) =>
+        UnwrapEnvelope<List<KeycodeCategoryDto>>(
+            TakeAndFreeString(vial_keycode_catalog_full_json(layerCount, macroCount, tapDanceCount, vialProtocol)));
+
+    public static TapDanceEntryDto SetTapDance(ulong sessionId, byte idx, TapDanceEntryDto entry) =>
+        UnwrapEnvelope<TapDanceEntryDto>(
+            TakeAndFreeString(vial_session_set_tap_dance_json(
+                sessionId,
+                idx,
+                ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+
+    public static ComboEntryDto SetCombo(ulong sessionId, byte idx, ComboEntryDto entry) =>
+        UnwrapEnvelope<ComboEntryDto>(
+            TakeAndFreeString(vial_session_set_combo_json(
+                sessionId,
+                idx,
+                ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+
+    public static KeyOverrideEntryDto SetKeyOverride(ulong sessionId, byte idx, KeyOverrideEntryDto entry) =>
+        UnwrapEnvelope<KeyOverrideEntryDto>(
+            TakeAndFreeString(vial_session_set_key_override_json(
+                sessionId,
+                idx,
+                ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+
+    public static AltRepeatKeyEntryDto SetAltRepeatKey(ulong sessionId, byte idx, AltRepeatKeyEntryDto entry) =>
+        UnwrapEnvelope<AltRepeatKeyEntryDto>(
+            TakeAndFreeString(vial_session_set_alt_repeat_key_json(
+                sessionId,
+                idx,
+                ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
 
     public static KeycodeLabelDto ParseKeycode(string expression) =>
         UnwrapEnvelope<KeycodeLabelDto>(
@@ -387,6 +454,136 @@ public sealed class RestoreSummaryDto
 
     [JsonPropertyName("macros_skipped_locked")]
     public bool MacrosSkippedLocked { get; set; }
+
+    [JsonPropertyName("tap_dances_updated")]
+    public int TapDancesUpdated { get; set; }
+
+    [JsonPropertyName("combos_updated")]
+    public int CombosUpdated { get; set; }
+
+    [JsonPropertyName("key_overrides_updated")]
+    public int KeyOverridesUpdated { get; set; }
+
+    [JsonPropertyName("alt_repeat_keys_updated")]
+    public int AltRepeatKeysUpdated { get; set; }
+}
+
+public sealed class TapDanceEntryDto
+{
+    [JsonPropertyName("on_tap")]
+    public KeycodeLabelDto OnTap { get; set; } = new();
+
+    [JsonPropertyName("on_hold")]
+    public KeycodeLabelDto OnHold { get; set; } = new();
+
+    [JsonPropertyName("on_double_tap")]
+    public KeycodeLabelDto OnDoubleTap { get; set; } = new();
+
+    [JsonPropertyName("on_tap_hold")]
+    public KeycodeLabelDto OnTapHold { get; set; } = new();
+
+    [JsonPropertyName("tapping_term")]
+    public ushort TappingTerm { get; set; } = 200;
+
+    public TapDanceEntryDto Clone() => new()
+    {
+        OnTap = CloneLabel(OnTap),
+        OnHold = CloneLabel(OnHold),
+        OnDoubleTap = CloneLabel(OnDoubleTap),
+        OnTapHold = CloneLabel(OnTapHold),
+        TappingTerm = TappingTerm
+    };
+
+    private static KeycodeLabelDto CloneLabel(KeycodeLabelDto s) =>
+        new() { Code = s.Code, QmkId = s.QmkId, Label = s.Label };
+}
+
+public sealed class ComboEntryDto
+{
+    [JsonPropertyName("key1")]
+    public KeycodeLabelDto Key1 { get; set; } = new();
+
+    [JsonPropertyName("key2")]
+    public KeycodeLabelDto Key2 { get; set; } = new();
+
+    [JsonPropertyName("key3")]
+    public KeycodeLabelDto Key3 { get; set; } = new();
+
+    [JsonPropertyName("key4")]
+    public KeycodeLabelDto Key4 { get; set; } = new();
+
+    [JsonPropertyName("output")]
+    public KeycodeLabelDto Output { get; set; } = new();
+
+    public ComboEntryDto Clone() => new()
+    {
+        Key1 = CloneLabel(Key1),
+        Key2 = CloneLabel(Key2),
+        Key3 = CloneLabel(Key3),
+        Key4 = CloneLabel(Key4),
+        Output = CloneLabel(Output)
+    };
+
+    private static KeycodeLabelDto CloneLabel(KeycodeLabelDto s) =>
+        new() { Code = s.Code, QmkId = s.QmkId, Label = s.Label };
+}
+
+public sealed class KeyOverrideEntryDto
+{
+    [JsonPropertyName("trigger")]
+    public KeycodeLabelDto Trigger { get; set; } = new();
+
+    [JsonPropertyName("replacement")]
+    public KeycodeLabelDto Replacement { get; set; } = new();
+
+    [JsonPropertyName("layers")]
+    public ushort Layers { get; set; } = 0xFFFF;
+
+    [JsonPropertyName("trigger_mods")]
+    public byte TriggerMods { get; set; }
+
+    [JsonPropertyName("negative_mod_mask")]
+    public byte NegativeModMask { get; set; }
+
+    [JsonPropertyName("suppressed_mods")]
+    public byte SuppressedMods { get; set; }
+
+    [JsonPropertyName("options")]
+    public byte Options { get; set; }
+
+    public KeyOverrideEntryDto Clone() => new()
+    {
+        Trigger = new KeycodeLabelDto { Code = Trigger.Code, QmkId = Trigger.QmkId, Label = Trigger.Label },
+        Replacement = new KeycodeLabelDto { Code = Replacement.Code, QmkId = Replacement.QmkId, Label = Replacement.Label },
+        Layers = Layers,
+        TriggerMods = TriggerMods,
+        NegativeModMask = NegativeModMask,
+        SuppressedMods = SuppressedMods,
+        Options = Options
+    };
+}
+
+public sealed class AltRepeatKeyEntryDto
+{
+    [JsonPropertyName("keycode")]
+    public KeycodeLabelDto Keycode { get; set; } = new();
+
+    [JsonPropertyName("alt_keycode")]
+    public KeycodeLabelDto AltKeycode { get; set; } = new();
+
+    [JsonPropertyName("allowed_mods")]
+    public byte AllowedMods { get; set; }
+
+    [JsonPropertyName("options")]
+    public byte Options { get; set; }
+
+    public AltRepeatKeyEntryDto Clone() => new()
+    {
+        Keycode = new KeycodeLabelDto { Code = Keycode.Code, QmkId = Keycode.QmkId, Label = Keycode.Label },
+        AltKeycode = new KeycodeLabelDto { Code = AltKeycode.Code, QmkId = AltKeycode.QmkId, Label = AltKeycode.Label },
+        AllowedMods = AllowedMods,
+        Options = Options
+    };
 }
 
 public sealed class MacroActionDto
@@ -662,4 +859,31 @@ public sealed class KeyboardSnapshotDto
 
     [JsonPropertyName("macros")]
     public List<List<MacroActionDto>> Macros { get; set; } = [];
+
+    [JsonPropertyName("tap_dance_count")]
+    public byte TapDanceCount { get; set; }
+
+    [JsonPropertyName("combo_count")]
+    public byte ComboCount { get; set; }
+
+    [JsonPropertyName("key_override_count")]
+    public byte KeyOverrideCount { get; set; }
+
+    [JsonPropertyName("alt_repeat_key_count")]
+    public byte AltRepeatKeyCount { get; set; }
+
+    [JsonPropertyName("tap_dance")]
+    public List<TapDanceEntryDto> TapDance { get; set; } = [];
+
+    [JsonPropertyName("combos")]
+    public List<ComboEntryDto> Combos { get; set; } = [];
+
+    [JsonPropertyName("key_overrides")]
+    public List<KeyOverrideEntryDto> KeyOverrides { get; set; } = [];
+
+    [JsonPropertyName("alt_repeat_keys")]
+    public List<AltRepeatKeyEntryDto> AltRepeatKeys { get; set; } = [];
+
+    [JsonPropertyName("is_sideloaded")]
+    public bool IsSideloaded { get; set; }
 }

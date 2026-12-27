@@ -16,10 +16,11 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 use vial_core::{
     apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog,
-    keycode_catalog_for_keyboard, list_vial_devices, load_vil_file, optimize_recorded_events,
-    parse_keycode, parse_keycode_for_protocol, save_vil_file_atomic, KeyboardSnapshot, MacroAction,
+    keycode_catalog_for_keyboard, keycode_catalog_full, list_vial_devices, load_vil_file,
+    optimize_recorded_events, parse_keycode, parse_keycode_for_protocol, save_vil_file_atomic,
+    AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot, MacroAction,
     MacroMeasureResult, MacroSaveResult, MockVialKeyboard, RealHidTransport, RecordedKeyEvent,
-    RestoreSummary, VialError, VialKeyboard,
+    RestoreSummary, TapDanceEntry, VialError, VialKeyboard,
 };
 
 #[derive(Serialize)]
@@ -44,8 +45,8 @@ struct LoadVilResult {
 }
 
 enum Session {
-    Mock(VialKeyboard<MockVialKeyboard>),
-    Real(VialKeyboard<RealHidTransport>),
+    Mock(Box<VialKeyboard<MockVialKeyboard>>),
+    Real(Box<VialKeyboard<RealHidTransport>>),
 }
 
 impl Session {
@@ -135,6 +136,42 @@ impl Session {
         match self {
             Session::Mock(kb) => kb.set_macros(macros),
             Session::Real(kb) => kb.set_macros(macros),
+        }
+    }
+
+    fn set_tap_dance(&mut self, idx: u8, entry: TapDanceEntry) -> Result<TapDanceEntry, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_tap_dance(idx, entry),
+            Session::Real(kb) => kb.set_tap_dance(idx, entry),
+        }
+    }
+
+    fn set_combo(&mut self, idx: u8, entry: ComboEntry) -> Result<ComboEntry, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_combo(idx, entry),
+            Session::Real(kb) => kb.set_combo(idx, entry),
+        }
+    }
+
+    fn set_key_override(
+        &mut self,
+        idx: u8,
+        entry: KeyOverrideEntry,
+    ) -> Result<KeyOverrideEntry, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_key_override(idx, entry),
+            Session::Real(kb) => kb.set_key_override(idx, entry),
+        }
+    }
+
+    fn set_alt_repeat_key(
+        &mut self,
+        idx: u8,
+        entry: AltRepeatKeyEntry,
+    ) -> Result<AltRepeatKeyEntry, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_alt_repeat_key(idx, entry),
+            Session::Real(kb) => kb.set_alt_repeat_key(idx, entry),
         }
     }
 
@@ -307,7 +344,7 @@ pub extern "C" fn vial_open_mock_json() -> *mut c_char {
             Ok(r) => r,
             Err(_) => return err_json("Session registry lock was poisoned"),
         };
-        let session_id = reg.insert(Session::Mock(kb));
+        let session_id = reg.insert(Session::Mock(Box::new(kb)));
         ok_json(SessionOpenResult {
             session_id,
             snapshot,
@@ -339,7 +376,7 @@ pub unsafe extern "C" fn vial_open_device_json(path: *const c_char) -> *mut c_ch
             Ok(r) => r,
             Err(_) => return err_json("Session registry lock was poisoned"),
         };
-        let session_id = reg.insert(Session::Real(kb));
+        let session_id = reg.insert(Session::Real(Box::new(kb)));
         ok_json(SessionOpenResult {
             session_id,
             snapshot,
@@ -511,6 +548,24 @@ pub extern "C" fn vial_keycode_catalog_for_keyboard_json(
     })
 }
 
+/// Returns the categorized keycode catalog including `M0..` macros and `TD(0)..` tap dance keys.
+#[no_mangle]
+pub extern "C" fn vial_keycode_catalog_full_json(
+    layer_count: u8,
+    macro_count: u8,
+    tap_dance_count: u8,
+    vial_protocol: u32,
+) -> *mut c_char {
+    guarded(|| {
+        ok_json(keycode_catalog_full(
+            layer_count,
+            macro_count,
+            tap_dance_count,
+            vial_protocol,
+        ))
+    })
+}
+
 /// Parses a QMK/Vial "Any" keycode string (e.g. `KC_A`, `LCTL(KC_C)`, `0x0004`).
 ///
 /// # Safety
@@ -636,6 +691,110 @@ pub unsafe extern "C" fn vial_session_optimize_macro_events_json(
             ))
         }) {
             Ok(actions) => ok_json(actions),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Writes one Tap Dance entry on an open session.
+///
+/// # Safety
+/// `entry_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_tap_dance_json(
+    session_id: u64,
+    idx: u8,
+    entry_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(entry_json, "Tap Dance JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let entry: TapDanceEntry = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("Invalid Tap Dance JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_tap_dance(idx, entry)) {
+            Ok(saved) => ok_json(saved),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Writes one Combo entry on an open session.
+///
+/// # Safety
+/// `entry_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_combo_json(
+    session_id: u64,
+    idx: u8,
+    entry_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(entry_json, "Combo JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let entry: ComboEntry = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("Invalid Combo JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_combo(idx, entry)) {
+            Ok(saved) => ok_json(saved),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Writes one Key Override entry on an open session.
+///
+/// # Safety
+/// `entry_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_key_override_json(
+    session_id: u64,
+    idx: u8,
+    entry_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(entry_json, "Key Override JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let entry: KeyOverrideEntry = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("Invalid Key Override JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_key_override(idx, entry)) {
+            Ok(saved) => ok_json(saved),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Writes one Alt Repeat Key entry on an open session.
+///
+/// # Safety
+/// `entry_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_alt_repeat_key_json(
+    session_id: u64,
+    idx: u8,
+    entry_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(entry_json, "Alt Repeat Key JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let entry: AltRepeatKeyEntry = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("Invalid Alt Repeat Key JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_alt_repeat_key(idx, entry)) {
+            Ok(saved) => ok_json(saved),
             Err(e) => err_json(e.to_string()),
         }
     })

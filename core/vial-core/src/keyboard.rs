@@ -3,6 +3,10 @@ use std::io::{self, Cursor, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::dynamic::{
+    parse_dynamic_counts, AltRepeatKeyEntry, ComboEntry, DynamicCounts, KeyOverrideEntry,
+    TapDanceEntry,
+};
 use crate::error::VialError;
 use crate::keycodes::{decode_keycode_for_protocol, KeycodeLabel};
 use crate::kle::{parse_kle_keymap, KeyGeometry};
@@ -14,15 +18,20 @@ use crate::protocol::{
     build_via_get_layer_count, build_via_get_layout_options, build_via_get_matrix_state,
     build_via_get_protocol_version, build_via_keymap_get_buffer, build_via_macro_get_buffer,
     build_via_macro_get_buffer_size, build_via_macro_get_count, build_via_macro_set_buffer,
-    build_via_set_keycode, build_via_set_layout_options, build_vial_get_definition,
+    build_via_set_keycode, build_via_set_layout_options, build_vial_dynamic_get_counts,
+    build_vial_dynamic_get_entry, build_vial_dynamic_set_entry, build_vial_get_definition,
     build_vial_get_encoder, build_vial_get_keyboard_id, build_vial_get_size,
     build_vial_get_unlock_status, build_vial_lock, build_vial_set_encoder, build_vial_unlock_poll,
     build_vial_unlock_start, parse_via_keymap_chunk, parse_via_layer_count,
     parse_via_layout_options, parse_via_macro_buffer_size, parse_via_macro_chunk,
     parse_via_macro_count, parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder,
     parse_vial_keyboard_id, parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status,
-    UnlockPollResult, BUFFER_FETCH_CHUNK, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES,
+    UnlockPollResult, BUFFER_FETCH_CHUNK, DYNAMIC_VIAL_ALT_REPEAT_KEY_GET,
+    DYNAMIC_VIAL_ALT_REPEAT_KEY_SET, DYNAMIC_VIAL_COMBO_GET, DYNAMIC_VIAL_COMBO_SET,
+    DYNAMIC_VIAL_KEY_OVERRIDE_GET, DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET,
+    DYNAMIC_VIAL_TAP_DANCE_SET, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES,
     MAX_KEYMAP_BYTES, MAX_LAYERS, MAX_MACRO_BUFFER_BYTES, MAX_MATRIX_DIM, MSG_LEN,
+    VIAL_PROTOCOL_DYNAMIC,
 };
 use crate::transport::HidTransport;
 
@@ -72,6 +81,23 @@ pub struct KeyboardSnapshot {
     pub macro_used_bytes: usize,
     /// Decoded macros indexed as `macros[slot_index]`.
     pub macros: Vec<Vec<MacroAction>>,
+    /// Dynamic entry slot counts reported by firmware (Tap Dance, Combos, Key Overrides, Alt Repeat Key).
+    #[serde(default)]
+    pub tap_dance_count: u8,
+    #[serde(default)]
+    pub combo_count: u8,
+    #[serde(default)]
+    pub key_override_count: u8,
+    #[serde(default)]
+    pub alt_repeat_key_count: u8,
+    #[serde(default)]
+    pub tap_dance: Vec<TapDanceEntry>,
+    #[serde(default)]
+    pub combos: Vec<ComboEntry>,
+    #[serde(default)]
+    pub key_overrides: Vec<KeyOverrideEntry>,
+    #[serde(default)]
+    pub alt_repeat_keys: Vec<AltRepeatKeyEntry>,
 }
 
 /// Writer that refuses to grow past a fixed byte cap (guards against malformed compressed streams).
@@ -307,7 +333,10 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
     // 8. Read macro metadata and macro buffer (stops early once all NUL terminators are read)
     let macro_state = read_macros_from_transport(transport, vial_protocol)?;
 
-    // 9. Read Vial security unlock status
+    // 9. Read dynamic entries (Tap Dance, Combos, Key Overrides, Alt Repeat Key)
+    let dynamic_state = read_dynamic_from_transport(transport, vial_protocol)?;
+
+    // 10. Read Vial security unlock status
     let unlock_resp = transport.send_recv(&build_vial_get_unlock_status())?;
     let unlock = parse_vial_unlock_status(&unlock_resp);
 
@@ -332,6 +361,82 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         macro_memory: macro_state.memory,
         macro_used_bytes: macro_state.used_bytes,
         macros: macro_state.macros,
+        tap_dance_count: dynamic_state.counts.tap_dance,
+        combo_count: dynamic_state.counts.combo,
+        key_override_count: dynamic_state.counts.key_override,
+        alt_repeat_key_count: dynamic_state.counts.alt_repeat_key,
+        tap_dance: dynamic_state.tap_dance,
+        combos: dynamic_state.combos,
+        key_overrides: dynamic_state.key_overrides,
+        alt_repeat_keys: dynamic_state.alt_repeat_keys,
+    })
+}
+
+struct DynamicReadState {
+    counts: DynamicCounts,
+    tap_dance: Vec<TapDanceEntry>,
+    combos: Vec<ComboEntry>,
+    key_overrides: Vec<KeyOverrideEntry>,
+    alt_repeat_keys: Vec<AltRepeatKeyEntry>,
+}
+
+fn read_dynamic_from_transport<T: HidTransport>(
+    transport: &mut T,
+    vial_protocol: u32,
+) -> Result<DynamicReadState, VialError> {
+    if vial_protocol < VIAL_PROTOCOL_DYNAMIC {
+        return Ok(DynamicReadState {
+            counts: DynamicCounts::default(),
+            tap_dance: Vec::new(),
+            combos: Vec::new(),
+            key_overrides: Vec::new(),
+            alt_repeat_keys: Vec::new(),
+        });
+    }
+
+    let counts_resp = transport.send_recv(&build_vial_dynamic_get_counts())?;
+    let counts = parse_dynamic_counts(&counts_resp);
+
+    let mut tap_dance = Vec::with_capacity(usize::from(counts.tap_dance));
+    for idx in 0..counts.tap_dance {
+        let resp = transport.send_recv(&build_vial_dynamic_get_entry(
+            DYNAMIC_VIAL_TAP_DANCE_GET,
+            idx,
+        ))?;
+        tap_dance.push(TapDanceEntry::from_packet(&resp, vial_protocol)?);
+    }
+
+    let mut combos = Vec::with_capacity(usize::from(counts.combo));
+    for idx in 0..counts.combo {
+        let resp =
+            transport.send_recv(&build_vial_dynamic_get_entry(DYNAMIC_VIAL_COMBO_GET, idx))?;
+        combos.push(ComboEntry::from_packet(&resp, vial_protocol)?);
+    }
+
+    let mut key_overrides = Vec::with_capacity(usize::from(counts.key_override));
+    for idx in 0..counts.key_override {
+        let resp = transport.send_recv(&build_vial_dynamic_get_entry(
+            DYNAMIC_VIAL_KEY_OVERRIDE_GET,
+            idx,
+        ))?;
+        key_overrides.push(KeyOverrideEntry::from_packet(&resp, vial_protocol)?);
+    }
+
+    let mut alt_repeat_keys = Vec::with_capacity(usize::from(counts.alt_repeat_key));
+    for idx in 0..counts.alt_repeat_key {
+        let resp = transport.send_recv(&build_vial_dynamic_get_entry(
+            DYNAMIC_VIAL_ALT_REPEAT_KEY_GET,
+            idx,
+        ))?;
+        alt_repeat_keys.push(AltRepeatKeyEntry::from_packet(&resp, vial_protocol)?);
+    }
+
+    Ok(DynamicReadState {
+        counts,
+        tap_dance,
+        combos,
+        key_overrides,
+        alt_repeat_keys,
     })
 }
 
@@ -587,6 +692,108 @@ impl<T: HidTransport> VialKeyboard<T> {
         })
     }
 
+    /// Writes one Tap Dance entry (`idx`) and updates the cached snapshot.
+    pub fn set_tap_dance(
+        &mut self,
+        idx: u8,
+        entry: TapDanceEntry,
+    ) -> Result<TapDanceEntry, VialError> {
+        if idx >= self.snapshot.tap_dance_count {
+            return Err(VialError::Protocol(format!(
+                "Tap Dance index {idx} is out of bounds ({})",
+                self.snapshot.tap_dance_count
+            )));
+        }
+        let normalized = entry.normalized(self.snapshot.vial_protocol);
+        if normalized.has_bootloader(self.snapshot.vial_protocol) && !self.snapshot.unlocked {
+            return Err(VialError::Protocol(
+                "Unlock the keyboard before assigning Bootloader inside a Tap Dance.".into(),
+            ));
+        }
+        let pkt =
+            build_vial_dynamic_set_entry(DYNAMIC_VIAL_TAP_DANCE_SET, idx, &normalized.to_bytes())?;
+        self.transport.send_recv(&pkt)?;
+        self.snapshot.tap_dance[usize::from(idx)] = normalized.clone();
+        Ok(normalized)
+    }
+
+    /// Writes one Combo entry (`idx`) and updates the cached snapshot.
+    pub fn set_combo(&mut self, idx: u8, entry: ComboEntry) -> Result<ComboEntry, VialError> {
+        if idx >= self.snapshot.combo_count {
+            return Err(VialError::Protocol(format!(
+                "Combo index {idx} is out of bounds ({})",
+                self.snapshot.combo_count
+            )));
+        }
+        let normalized = entry.normalized(self.snapshot.vial_protocol);
+        if normalized.has_bootloader(self.snapshot.vial_protocol) && !self.snapshot.unlocked {
+            return Err(VialError::Protocol(
+                "Unlock the keyboard before assigning Bootloader inside a Combo.".into(),
+            ));
+        }
+        let pkt =
+            build_vial_dynamic_set_entry(DYNAMIC_VIAL_COMBO_SET, idx, &normalized.to_bytes())?;
+        self.transport.send_recv(&pkt)?;
+        self.snapshot.combos[usize::from(idx)] = normalized.clone();
+        Ok(normalized)
+    }
+
+    /// Writes one Key Override entry (`idx`) and updates the cached snapshot.
+    pub fn set_key_override(
+        &mut self,
+        idx: u8,
+        entry: KeyOverrideEntry,
+    ) -> Result<KeyOverrideEntry, VialError> {
+        if idx >= self.snapshot.key_override_count {
+            return Err(VialError::Protocol(format!(
+                "Key Override index {idx} is out of bounds ({})",
+                self.snapshot.key_override_count
+            )));
+        }
+        let normalized = entry.normalized(self.snapshot.vial_protocol);
+        if normalized.has_bootloader(self.snapshot.vial_protocol) && !self.snapshot.unlocked {
+            return Err(VialError::Protocol(
+                "Unlock the keyboard before assigning Bootloader inside a Key Override.".into(),
+            ));
+        }
+        let pkt = build_vial_dynamic_set_entry(
+            DYNAMIC_VIAL_KEY_OVERRIDE_SET,
+            idx,
+            &normalized.to_bytes(),
+        )?;
+        self.transport.send_recv(&pkt)?;
+        self.snapshot.key_overrides[usize::from(idx)] = normalized.clone();
+        Ok(normalized)
+    }
+
+    /// Writes one Alt Repeat Key entry (`idx`) and updates the cached snapshot.
+    pub fn set_alt_repeat_key(
+        &mut self,
+        idx: u8,
+        entry: AltRepeatKeyEntry,
+    ) -> Result<AltRepeatKeyEntry, VialError> {
+        if idx >= self.snapshot.alt_repeat_key_count {
+            return Err(VialError::Protocol(format!(
+                "Alt Repeat Key index {idx} is out of bounds ({})",
+                self.snapshot.alt_repeat_key_count
+            )));
+        }
+        let normalized = entry.normalized(self.snapshot.vial_protocol);
+        if normalized.has_bootloader(self.snapshot.vial_protocol) && !self.snapshot.unlocked {
+            return Err(VialError::Protocol(
+                "Unlock the keyboard before assigning Bootloader inside an Alt Repeat Key.".into(),
+            ));
+        }
+        let pkt = build_vial_dynamic_set_entry(
+            DYNAMIC_VIAL_ALT_REPEAT_KEY_SET,
+            idx,
+            &normalized.to_bytes(),
+        )?;
+        self.transport.send_recv(&pkt)?;
+        self.snapshot.alt_repeat_keys[usize::from(idx)] = normalized.clone();
+        Ok(normalized)
+    }
+
     /// Begins the Vial security unlock sequence and returns the first poll status.
     pub fn unlock_start(&mut self) -> Result<UnlockPollResult, VialError> {
         self.transport.send_recv(&build_vial_unlock_start())?;
@@ -801,6 +1008,36 @@ mod tests {
 
         let reloaded = kb.reload_macros().expect("reload macros");
         assert_eq!(reloaded.macros[2], draft[2]);
+    }
+
+    #[test]
+    fn dynamic_entries_edit_and_reload_on_mock() {
+        let mut kb = VialKeyboard::open(MockVialKeyboard::new()).expect("open mock");
+        assert_eq!(kb.snapshot().tap_dance_count, 4);
+        assert_eq!(kb.snapshot().combo_count, 4);
+        assert_eq!(kb.snapshot().key_override_count, 4);
+        assert_eq!(kb.snapshot().alt_repeat_key_count, 4);
+
+        let mut td = kb.snapshot().tap_dance[1].clone();
+        td.on_tap = decode_keycode_for_protocol(0x0004, 6);
+        td.tapping_term = 180;
+        let saved_td = kb.set_tap_dance(1, td.clone()).expect("set td");
+        assert_eq!(saved_td, td);
+
+        let mut combo = kb.snapshot().combos[1].clone();
+        combo.key1 = decode_keycode_for_protocol(0x0004, 6);
+        combo.key2 = decode_keycode_for_protocol(0x0016, 6);
+        combo.output = decode_keycode_for_protocol(0x0028, 6);
+        kb.set_combo(1, combo.clone()).expect("set combo");
+
+        // Bootloader reset keycode inside a combo must require unlock.
+        let mut bad_combo = combo.clone();
+        bad_combo.output = decode_keycode_for_protocol(0x7C00, 6);
+        assert!(kb.set_combo(2, bad_combo).is_err());
+
+        kb.reload().expect("reload");
+        assert_eq!(kb.snapshot().tap_dance[1].tapping_term, 180);
+        assert_eq!(kb.snapshot().combos[1].output.qmk_id, "KC_ENT");
     }
 
     #[test]

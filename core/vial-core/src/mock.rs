@@ -2,16 +2,23 @@ use std::io::Cursor;
 
 use serde_json::json;
 
+use crate::dynamic::{
+    AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, TapDanceEntry, AREP_OPT_ENABLED,
+    KO_OPT_ENABLED,
+};
 use crate::error::VialError;
 use crate::keycodes::decode_keycode_for_protocol;
 use crate::macros::{serialize_macros, MacroAction};
 use crate::protocol::{
-    CMD_VIAL_GET_DEFINITION, CMD_VIAL_GET_ENCODER, CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE,
-    CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIAL_LOCK, CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL,
-    CMD_VIAL_UNLOCK_START, CMD_VIA_GET_KEYBOARD_VALUE, CMD_VIA_GET_LAYER_COUNT,
-    CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER, CMD_VIA_MACRO_GET_BUFFER,
-    CMD_VIA_MACRO_GET_BUFFER_SIZE, CMD_VIA_MACRO_GET_COUNT, CMD_VIA_MACRO_SET_BUFFER,
-    CMD_VIA_SET_KEYBOARD_VALUE, CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX, MSG_LEN,
+    CMD_VIAL_DYNAMIC_ENTRY_OP, CMD_VIAL_GET_DEFINITION, CMD_VIAL_GET_ENCODER,
+    CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE, CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIAL_LOCK,
+    CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL, CMD_VIAL_UNLOCK_START, CMD_VIA_GET_KEYBOARD_VALUE,
+    CMD_VIA_GET_LAYER_COUNT, CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER,
+    CMD_VIA_MACRO_GET_BUFFER, CMD_VIA_MACRO_GET_BUFFER_SIZE, CMD_VIA_MACRO_GET_COUNT,
+    CMD_VIA_MACRO_SET_BUFFER, CMD_VIA_SET_KEYBOARD_VALUE, CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX,
+    DYNAMIC_VIAL_ALT_REPEAT_KEY_GET, DYNAMIC_VIAL_ALT_REPEAT_KEY_SET, DYNAMIC_VIAL_COMBO_GET,
+    DYNAMIC_VIAL_COMBO_SET, DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES, DYNAMIC_VIAL_KEY_OVERRIDE_GET,
+    DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET, DYNAMIC_VIAL_TAP_DANCE_SET, MSG_LEN,
     VIA_LAYOUT_OPTIONS, VIA_SWITCH_MATRIX_STATE,
 };
 use crate::transport::HidTransport;
@@ -48,6 +55,10 @@ pub struct MockVialKeyboard {
     macro_memory: u16,
     /// Raw NUL-separated macro buffer matching Vial firmware storage.
     macro_buffer: Vec<u8>,
+    tap_dance: Vec<[u8; 10]>,
+    combos: Vec<[u8; 10]>,
+    key_overrides: Vec<[u8; 10]>,
+    alt_repeat_keys: Vec<[u8; 6]>,
 }
 
 impl Default for MockVialKeyboard {
@@ -157,6 +168,47 @@ impl MockVialKeyboard {
             .expect("valid mock macros");
         macro_buffer.resize(usize::from(macro_memory), 0);
 
+        let mut tap_dance = vec![TapDanceEntry::empty(6).to_bytes(); 4];
+        tap_dance[0] = TapDanceEntry {
+            on_tap: decode_keycode_for_protocol(0x002C, 6), // Space
+            on_hold: decode_keycode_for_protocol(0x00E1, 6), // LShift
+            on_double_tap: decode_keycode_for_protocol(0x0028, 6), // Enter
+            on_tap_hold: decode_keycode_for_protocol(0x0000, 6),
+            tapping_term: 200,
+        }
+        .to_bytes();
+
+        let mut combos = vec![ComboEntry::empty(6).to_bytes(); 4];
+        combos[0] = ComboEntry {
+            key1: decode_keycode_for_protocol(0x0014, 6), // Q
+            key2: decode_keycode_for_protocol(0x001A, 6), // W
+            key3: decode_keycode_for_protocol(0x0000, 6),
+            key4: decode_keycode_for_protocol(0x0000, 6),
+            output: decode_keycode_for_protocol(0x0029, 6), // Esc
+        }
+        .to_bytes();
+
+        let mut key_overrides = vec![KeyOverrideEntry::empty(6).to_bytes(); 4];
+        key_overrides[0] = KeyOverrideEntry {
+            trigger: decode_keycode_for_protocol(0x002A, 6), // Bksp
+            replacement: decode_keycode_for_protocol(0x004C, 6), // Del
+            layers: 0xFFFF,
+            trigger_mods: 0x02, // Shift
+            negative_mod_mask: 0,
+            suppressed_mods: 0x02,
+            options: KO_OPT_ENABLED,
+        }
+        .to_bytes();
+
+        let mut alt_repeat_keys = vec![AltRepeatKeyEntry::empty(6).to_bytes(); 4];
+        alt_repeat_keys[0] = AltRepeatKeyEntry {
+            keycode: decode_keycode_for_protocol(0x0004, 6), // A
+            alt_keycode: decode_keycode_for_protocol(0x0005, 6), // B
+            allowed_mods: 0,
+            options: AREP_OPT_ENABLED,
+        }
+        .to_bytes();
+
         Self {
             via_protocol: 9,
             vial_protocol: 6,
@@ -179,6 +231,10 @@ impl MockVialKeyboard {
             macro_count,
             macro_memory,
             macro_buffer,
+            tap_dance,
+            combos,
+            key_overrides,
+            alt_repeat_keys,
         }
     }
 
@@ -376,6 +432,88 @@ impl HidTransport for MockVialKeyboard {
                     self.unlocked = false;
                     self.unlock_in_progress = false;
                     self.unlock_counter = 0;
+                }
+                CMD_VIAL_DYNAMIC_ENTRY_OP => {
+                    let sub = packet[2];
+                    let idx = packet[3] as usize;
+                    match sub {
+                        DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES => {
+                            resp[0] = self.tap_dance.len() as u8;
+                            resp[1] = self.combos.len() as u8;
+                            resp[2] = self.key_overrides.len() as u8;
+                            resp[3] = self.alt_repeat_keys.len() as u8;
+                            resp[MSG_LEN - 1] = 0b11; // caps_word + layer_lock
+                        }
+                        DYNAMIC_VIAL_TAP_DANCE_GET => {
+                            if let Some(bytes) = self.tap_dance.get(idx) {
+                                resp[0] = 0;
+                                resp[1..11].copy_from_slice(bytes);
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_TAP_DANCE_SET => {
+                            if let Some(bytes) = self.tap_dance.get_mut(idx) {
+                                bytes.copy_from_slice(&packet[4..14]);
+                                resp[0] = 0;
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_COMBO_GET => {
+                            if let Some(bytes) = self.combos.get(idx) {
+                                resp[0] = 0;
+                                resp[1..11].copy_from_slice(bytes);
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_COMBO_SET => {
+                            if let Some(bytes) = self.combos.get_mut(idx) {
+                                bytes.copy_from_slice(&packet[4..14]);
+                                resp[0] = 0;
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_KEY_OVERRIDE_GET => {
+                            if let Some(bytes) = self.key_overrides.get(idx) {
+                                resp[0] = 0;
+                                resp[1..11].copy_from_slice(bytes);
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_KEY_OVERRIDE_SET => {
+                            if let Some(bytes) = self.key_overrides.get_mut(idx) {
+                                bytes.copy_from_slice(&packet[4..14]);
+                                resp[0] = 0;
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_ALT_REPEAT_KEY_GET => {
+                            if let Some(bytes) = self.alt_repeat_keys.get(idx) {
+                                resp[0] = 0;
+                                resp[1..7].copy_from_slice(bytes);
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        DYNAMIC_VIAL_ALT_REPEAT_KEY_SET => {
+                            if let Some(bytes) = self.alt_repeat_keys.get_mut(idx) {
+                                bytes.copy_from_slice(&packet[4..10]);
+                                resp[0] = 0;
+                            } else {
+                                resp[0] = 1;
+                            }
+                        }
+                        other => {
+                            return Err(VialError::Protocol(format!(
+                                "Mock keyboard received unsupported dynamic sub-command 0x{other:02X}"
+                            )));
+                        }
+                    }
                 }
                 other => {
                     return Err(VialError::Protocol(format!(

@@ -4,6 +4,7 @@
 //! through `vial-ffi`.
 
 pub mod backup;
+pub mod dynamic;
 pub mod error;
 pub mod hid;
 pub mod keyboard;
@@ -18,6 +19,13 @@ pub use backup::{
     apply_vil_backup, export_vil_to_string, load_vil_file, save_vil_file_atomic, RestoreSummary,
     VilBackup,
 };
+pub use dynamic::{
+    is_bootloader_keycode, parse_dynamic_counts, AltRepeatKeyEntry, ComboEntry, DynamicCounts,
+    KeyOverrideEntry, TapDanceEntry, AREP_OPT_BIDIRECTIONAL, AREP_OPT_DEFAULT_TO_THIS_ALT_KEY,
+    AREP_OPT_ENABLED, AREP_OPT_IGNORE_MOD_HANDEDNESS, KO_OPT_ACTIVATION_NEGATIVE_MOD_UP,
+    KO_OPT_ACTIVATION_REQUIRED_MOD_DOWN, KO_OPT_ACTIVATION_TRIGGER_DOWN, KO_OPT_ENABLED,
+    KO_OPT_NO_REREGISTER_TRIGGER, KO_OPT_NO_UNREGISTER_ON_OTHER_KEY_DOWN, KO_OPT_ONE_MOD,
+};
 pub use error::VialError;
 pub use hid::{list_vial_devices, DeviceInfo, RealHidTransport};
 pub use keyboard::{
@@ -25,8 +33,8 @@ pub use keyboard::{
 };
 pub use keycodes::{
     basic_keycode_printable_char, decode_keycode, decode_keycode_for_protocol, keycode_catalog,
-    keycode_catalog_for_keyboard, parse_keycode, parse_keycode_for_protocol, KeycodeCategory,
-    KeycodeEntry, KeycodeLabel, QK_MACRO_V5, QK_MACRO_V6,
+    keycode_catalog_for_keyboard, keycode_catalog_full, parse_keycode, parse_keycode_for_protocol,
+    KeycodeCategory, KeycodeEntry, KeycodeLabel, QK_MACRO_V5, QK_MACRO_V6, QK_TAP_DANCE,
 };
 pub use kle::KeyGeometry;
 pub use macros::{

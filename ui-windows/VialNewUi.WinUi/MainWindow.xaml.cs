@@ -205,6 +205,7 @@ public sealed partial class MainWindow : Window
 
         AnyKeyButton.IsEnabled = hasSession;
         MacroEditor.SetReadOnly(readOnly);
+        DynamicEntriesView.SetReadOnly(readOnly);
         UpdateLockBadge();
     }
 
@@ -436,9 +437,10 @@ public sealed partial class MainWindow : Window
             BuildLayerButtons(opened.Snapshot.Layers);
             BuildLayoutOptionsUi(opened.Snapshot);
 
-            _keycodeCatalog = await Task.Run(() => VialCoreClient.GetKeycodeCatalogForKeyboard(
+            _keycodeCatalog = await Task.Run(() => VialCoreClient.GetKeycodeCatalogFull(
                 opened.Snapshot.Layers,
                 opened.Snapshot.MacroCount,
+                opened.Snapshot.TapDanceCount,
                 opened.Snapshot.VialProtocol));
             if (_keycodeCatalog.Count > 0 && !_keycodeCatalog.Any(c => c.Id == _activeCategoryId))
             {
@@ -448,6 +450,15 @@ public sealed partial class MainWindow : Window
             RefreshPaletteItems();
 
             MacroEditor.SetSession(
+                opened.SessionId,
+                opened.Snapshot,
+                _keycodeCatalog,
+                _sessionLock,
+                IsReadOnlyActive,
+                OsLabelsToggle.IsOn);
+
+            DynamicEntriesView.SetSession(
+                CurrentDynamicKind(),
                 opened.SessionId,
                 opened.Snapshot,
                 _keycodeCatalog,
@@ -480,6 +491,7 @@ public sealed partial class MainWindow : Window
             KeyboardCanvas.SetKeyboard(null, 0, []);
             MatrixCanvas.SetKeyboard(null, 0, []);
             MacroEditor.ClearSession();
+            DynamicEntriesView.ClearSession();
             UpdateSafetyUi();
             ShowError($"Could not open keyboard: {ex.Message}");
             StatusText.Text = "Failed to open selected keyboard.";
@@ -906,6 +918,7 @@ public sealed partial class MainWindow : Window
         }
         KeyboardCanvas.UseMacLabels = OsLabelsToggle.IsOn;
         MacroEditor.SetUseMacLabels(OsLabelsToggle.IsOn);
+        DynamicEntriesView.SetUseMacLabels(OsLabelsToggle.IsOn);
         RefreshPaletteItems();
     }
 
@@ -1619,6 +1632,7 @@ public sealed partial class MainWindow : Window
             KeyboardCanvas.SetKeyboard(result.Snapshot, _activeLayer, _selectedLayoutOptions);
             MatrixCanvas.SetKeyboard(result.Snapshot, 0, _selectedLayoutOptions);
             MacroEditor.UpdateFromSnapshot(result.Snapshot);
+            DynamicEntriesView.UpdateFromSnapshot(result.Snapshot);
 
             RestoreSummaryDto s = result.Summary;
             List<string> parts =
@@ -1633,6 +1647,22 @@ public sealed partial class MainWindow : Window
             if (s.MacrosUpdated > 0)
             {
                 parts.Add($"{s.MacrosUpdated} macros");
+            }
+            if (s.TapDancesUpdated > 0)
+            {
+                parts.Add($"{s.TapDancesUpdated} tap dances");
+            }
+            if (s.CombosUpdated > 0)
+            {
+                parts.Add($"{s.CombosUpdated} combos");
+            }
+            if (s.KeyOverridesUpdated > 0)
+            {
+                parts.Add($"{s.KeyOverridesUpdated} overrides");
+            }
+            if (s.AltRepeatKeysUpdated > 0)
+            {
+                parts.Add($"{s.AltRepeatKeysUpdated} alt repeats");
             }
             string tail = s.MacrosSkippedLocked
                 ? " (unlock keyboard to restore macros)."
@@ -1696,6 +1726,10 @@ public sealed partial class MainWindow : Window
 
         bool isKeymap = sender.SelectedItem == TabKeymap;
         bool isMacros = sender.SelectedItem == TabMacros;
+        bool isDynamic = sender.SelectedItem == TabTapDance
+            || sender.SelectedItem == TabCombos
+            || sender.SelectedItem == TabKeyOverrides
+            || sender.SelectedItem == TabAltRepeatKey;
         bool isMatrix = sender.SelectedItem == TabMatrixTester;
 
         if (!isMacros)
@@ -1703,12 +1737,18 @@ public sealed partial class MainWindow : Window
             MacroEditor.StopRecordingIfActive();
         }
 
+        if (isDynamic)
+        {
+            DynamicEntriesView.SwitchKind(CurrentDynamicKind());
+        }
+
         KeymapView.Visibility = isKeymap ? Visibility.Visible : Visibility.Collapsed;
         MacroEditor.Visibility = isMacros ? Visibility.Visible : Visibility.Collapsed;
+        DynamicEntriesView.Visibility = isDynamic ? Visibility.Visible : Visibility.Collapsed;
         MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderView.Visibility = (!isKeymap && !isMacros && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderView.Visibility = (!isKeymap && !isMacros && !isDynamic && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
 
-        if (!isKeymap && !isMacros && !isMatrix)
+        if (!isKeymap && !isMacros && !isDynamic && !isMatrix)
         {
             PlaceholderTitle.Text = sender.SelectedItem.Text;
             PlaceholderDescription.Text =
@@ -1717,6 +1757,14 @@ public sealed partial class MainWindow : Window
 
         SyncMatrixPollingState();
     }
+
+    private DynamicEntryKind CurrentDynamicKind() => MainTabs.SelectedItem switch
+    {
+        var item when item == TabCombos => DynamicEntryKind.Combo,
+        var item when item == TabKeyOverrides => DynamicEntryKind.KeyOverride,
+        var item when item == TabAltRepeatKey => DynamicEntryKind.AltRepeatKey,
+        _ => DynamicEntryKind.TapDance
+    };
 
     private void ConfigureInitialWindowBounds()
     {

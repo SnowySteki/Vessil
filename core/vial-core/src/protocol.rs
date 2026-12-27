@@ -48,9 +48,12 @@ pub const MAX_VIL_FILE_BYTES: usize = 2 * 1024 * 1024;
 /// Safety cap on macro buffer size (VIA macro buffer offset is a 16-bit integer).
 pub const MAX_MACRO_BUFFER_BYTES: usize = u16::MAX as usize;
 
-/// Vial protocol thresholds used by macros and keycodes.
+/// Vial protocol thresholds used by macros, dynamic entries, QMK settings, and keycodes.
 pub const VIAL_PROTOCOL_ADVANCED_MACROS: u32 = 2;
+pub const VIAL_PROTOCOL_DYNAMIC: u32 = 4;
+pub const VIAL_PROTOCOL_QMK_SETTINGS: u32 = 4;
 pub const VIAL_PROTOCOL_EXT_MACROS: u32 = 5;
+pub const VIAL_PROTOCOL_KEY_OVERRIDE: u32 = 5;
 pub const VIAL_PROTOCOL_KEYCODES_V6: u32 = 6;
 
 /// QMK / Vial macro bytecode prefix and action opcodes.
@@ -92,6 +95,18 @@ pub const CMD_VIAL_GET_UNLOCK_STATUS: u8 = 0x05;
 pub const CMD_VIAL_UNLOCK_START: u8 = 0x06;
 pub const CMD_VIAL_UNLOCK_POLL: u8 = 0x07;
 pub const CMD_VIAL_LOCK: u8 = 0x08;
+pub const CMD_VIAL_DYNAMIC_ENTRY_OP: u8 = 0x0D;
+
+// --- Vial dynamic entry sub-commands ---
+pub const DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES: u8 = 0x00;
+pub const DYNAMIC_VIAL_TAP_DANCE_GET: u8 = 0x01;
+pub const DYNAMIC_VIAL_TAP_DANCE_SET: u8 = 0x02;
+pub const DYNAMIC_VIAL_COMBO_GET: u8 = 0x03;
+pub const DYNAMIC_VIAL_COMBO_SET: u8 = 0x04;
+pub const DYNAMIC_VIAL_KEY_OVERRIDE_GET: u8 = 0x05;
+pub const DYNAMIC_VIAL_KEY_OVERRIDE_SET: u8 = 0x06;
+pub const DYNAMIC_VIAL_ALT_REPEAT_KEY_GET: u8 = 0x07;
+pub const DYNAMIC_VIAL_ALT_REPEAT_KEY_SET: u8 = 0x08;
 
 /// Number of unlock key slots included in the `CMD_VIAL_GET_UNLOCK_STATUS` reply.
 pub const UNLOCK_KEY_SLOTS: usize = 15;
@@ -267,6 +282,34 @@ pub fn build_vial_unlock_poll() -> [u8; MSG_LEN] {
 
 pub fn build_vial_lock() -> [u8; MSG_LEN] {
     packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_LOCK])
+}
+
+pub fn build_vial_dynamic_get_counts() -> [u8; MSG_LEN] {
+    packet_with(&[
+        CMD_VIA_VIAL_PREFIX,
+        CMD_VIAL_DYNAMIC_ENTRY_OP,
+        DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES,
+    ])
+}
+
+pub fn build_vial_dynamic_get_entry(sub_cmd: u8, idx: u8) -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_DYNAMIC_ENTRY_OP, sub_cmd, idx])
+}
+
+pub fn build_vial_dynamic_set_entry(
+    sub_cmd: u8,
+    idx: u8,
+    payload: &[u8],
+) -> Result<[u8; MSG_LEN], VialError> {
+    if 4 + payload.len() > MSG_LEN {
+        return Err(VialError::Protocol(format!(
+            "Dynamic entry payload too large ({} bytes)",
+            payload.len()
+        )));
+    }
+    let mut pkt = packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_DYNAMIC_ENTRY_OP, sub_cmd, idx]);
+    pkt[4..4 + payload.len()].copy_from_slice(payload);
+    Ok(pkt)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -544,5 +587,33 @@ mod tests {
         let set_pkt = build_via_macro_set_buffer(0x001C, b"hi!").expect("valid write chunk");
         assert_eq!(&set_pkt[0..7], &[0x0F, 0x00, 0x1C, 3, b'h', b'i', b'!']);
         assert!(build_via_macro_set_buffer(0, &[0u8; 29]).is_err());
+    }
+
+    #[test]
+    fn dynamic_entry_packets_match_protocol_layout() {
+        assert_eq!(
+            &build_vial_dynamic_get_counts()[0..3],
+            &[CMD_VIA_VIAL_PREFIX, CMD_VIAL_DYNAMIC_ENTRY_OP, 0x00]
+        );
+        assert_eq!(
+            &build_vial_dynamic_get_entry(DYNAMIC_VIAL_TAP_DANCE_GET, 3)[0..4],
+            &[CMD_VIA_VIAL_PREFIX, CMD_VIAL_DYNAMIC_ENTRY_OP, 0x01, 3]
+        );
+        let set_pkt =
+            build_vial_dynamic_set_entry(DYNAMIC_VIAL_COMBO_SET, 2, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(
+            &set_pkt[0..8],
+            &[
+                CMD_VIA_VIAL_PREFIX,
+                CMD_VIAL_DYNAMIC_ENTRY_OP,
+                0x04,
+                2,
+                1,
+                2,
+                3,
+                4
+            ]
+        );
+        assert!(build_vial_dynamic_set_entry(DYNAMIC_VIAL_COMBO_SET, 0, &[0u8; 29]).is_err());
     }
 }

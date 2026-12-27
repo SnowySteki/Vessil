@@ -7,6 +7,8 @@ use crate::protocol::VIAL_PROTOCOL_KEYCODES_V6;
 pub const QK_MACRO_V5: u16 = 0x5F12;
 /// Base keycode for Vial macro keys (`M0`, `M1`, ...) on Vial protocol v6 and newer.
 pub const QK_MACRO_V6: u16 = 0x7700;
+/// Base keycode for Vial tap dance keys (`TD(0)`, `TD(1)`, ...) on v5 and v6.
+pub const QK_TAP_DANCE: u16 = 0x5700;
 /// Highest valid macro index on Vial v5 so it does not overlap `QK_KB` (`0x5F80`).
 const MAX_MACRO_INDEX_V5: u16 = 0x5F7F - QK_MACRO_V5;
 
@@ -1421,6 +1423,22 @@ const KEY_DEFS: &[KeyDef] = &[
         aliases: &[],
     },
     KeyDef {
+        code: 0x7C79,
+        qmk_id: "QK_REP",
+        label: "Repeat",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["QK_REPEAT_KEY"],
+    },
+    KeyDef {
+        code: 0x7C7A,
+        qmk_id: "QK_AREP",
+        label: "Alt Rep",
+        mac_label: None,
+        category: "quantum",
+        aliases: &["QK_ALT_REPEAT_KEY"],
+    },
+    KeyDef {
         code: 0x7012,
         qmk_id: "NK_ON",
         label: "NKRO On",
@@ -1553,6 +1571,12 @@ pub fn decode_keycode_for_protocol(code: u16, vial_protocol: u32) -> KeycodeLabe
         0x52C0..=0x52DF => {
             let layer = code - 0x52C0;
             KeycodeLabel::new(code, format!("TT({layer})"), format!("TT({layer})"))
+        }
+        // QMK tap dance range (0x5700..=0x57FF)
+        0x5700..=0x57FF => {
+            let idx = code - QK_TAP_DANCE;
+            let name = format!("TD({idx})");
+            KeycodeLabel::new(code, name.clone(), name)
         }
         // One-Shot Mods (0x5500..=0x551F)
         0x5500..=0x551F => {
@@ -1827,6 +1851,10 @@ fn parse_macro_keycode(func: &str, inner: &str) -> Result<u16, VialError> {
         "TG" => parse_layer_key(0x5260, inner, "TG"),
         "OSL" => parse_layer_key(0x5280, inner, "OSL"),
         "TT" => parse_layer_key(0x52C0, inner, "TT"),
+        "TD" => {
+            let idx = parse_number_u8(inner, "TD index")?;
+            Ok(QK_TAP_DANCE + u16::from(idx))
+        }
         "LT" => {
             let (layer_str, kc_str) = split_two_args(inner, "LT")?;
             let layer = parse_number_u8(layer_str, "LT layer")?;
@@ -1968,6 +1996,17 @@ pub fn keycode_catalog_for_keyboard(
     macro_count: u8,
     vial_protocol: u32,
 ) -> Vec<KeycodeCategory> {
+    keycode_catalog_full(layer_count, macro_count, 0, vial_protocol)
+}
+
+/// Builds the full categorized keycode palette catalog including macro (`M0..`)
+/// and tap dance (`TD(0)..`) keys supported by the connected keyboard.
+pub fn keycode_catalog_full(
+    layer_count: u8,
+    macro_count: u8,
+    tap_dance_count: u8,
+    vial_protocol: u32,
+) -> Vec<KeycodeCategory> {
     let layers = layer_count.clamp(1, 16);
 
     let mut basic = Vec::new();
@@ -2092,6 +2131,24 @@ pub fn keycode_catalog_for_keyboard(
         });
     }
 
+    if tap_dance_count > 0 {
+        let td_entries = (0..u16::from(tap_dance_count))
+            .map(|idx| KeycodeEntry {
+                code: QK_TAP_DANCE + idx,
+                qmk_id: format!("TD({idx})"),
+                label: format!("TD({idx})"),
+                mac_label: None,
+                category: "tap_dance".to_string(),
+                aliases: Vec::new(),
+            })
+            .collect();
+        categories.push(KeycodeCategory {
+            id: "tap_dance".to_string(),
+            name: "Tap Dance".to_string(),
+            keycodes: td_entries,
+        });
+    }
+
     categories
 }
 
@@ -2180,5 +2237,21 @@ mod tests {
         assert_eq!(basic_keycode_printable_char(0x002C), Some(' '));
         assert_eq!(basic_keycode_printable_char(0x0027), Some('0'));
         assert_eq!(basic_keycode_printable_char(0x0028), None); // Enter
+    }
+
+    #[test]
+    fn tap_dance_and_repeat_keycodes_round_trip() {
+        assert_eq!(decode_keycode_for_protocol(0x5700, 6).qmk_id, "TD(0)");
+        assert_eq!(decode_keycode_for_protocol(0x570F, 5).qmk_id, "TD(15)");
+        assert_eq!(parse_keycode_for_protocol("TD(0)", 6).unwrap(), 0x5700);
+        assert_eq!(parse_keycode_for_protocol("td(12)", 5).unwrap(), 0x570C);
+        assert_eq!(parse_keycode_for_protocol("QK_REP", 6).unwrap(), 0x7C79);
+        assert_eq!(parse_keycode_for_protocol("QK_AREP", 6).unwrap(), 0x7C7A);
+
+        let full = keycode_catalog_full(2, 4, 3, 6);
+        assert_eq!(full.len(), 8);
+        let td_cat = full.iter().find(|c| c.id == "tap_dance").unwrap();
+        assert_eq!(td_cat.keycodes.len(), 3);
+        assert_eq!(td_cat.keycodes[0].code, 0x5700);
     }
 }

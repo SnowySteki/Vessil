@@ -135,6 +135,10 @@ fn print_snapshot(snap: &KeyboardSnapshot) {
         snap.macro_count, snap.macro_used_bytes, snap.macro_memory
     );
     println!(
+        "Dynamic:       {} TD / {} Combo / {} Override / {} AltRep",
+        snap.tap_dance_count, snap.combo_count, snap.key_override_count, snap.alt_repeat_key_count
+    );
+    println!(
         "Security:      {} (unlock keys: {:?})",
         lock_state, snap.unlock_keys
     );

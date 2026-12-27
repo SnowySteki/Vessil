@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::dynamic::{AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, TapDanceEntry};
 use crate::error::VialError;
 use crate::keyboard::{KeyboardSnapshot, VialKeyboard};
 use crate::keycodes::parse_keycode_for_protocol;
@@ -39,6 +40,8 @@ pub struct VilBackup {
     #[serde(default)]
     pub key_override: Vec<Value>,
     #[serde(default)]
+    pub alt_repeat_key: Vec<Value>,
+    #[serde(default)]
     pub vial_protocol: Option<u32>,
     #[serde(default)]
     pub via_protocol: Option<u16>,
@@ -55,6 +58,14 @@ pub struct RestoreSummary {
     pub macros_updated: usize,
     #[serde(default)]
     pub macros_skipped_locked: bool,
+    #[serde(default)]
+    pub tap_dances_updated: usize,
+    #[serde(default)]
+    pub combos_updated: usize,
+    #[serde(default)]
+    pub key_overrides_updated: usize,
+    #[serde(default)]
+    pub alt_repeat_keys_updated: usize,
 }
 
 fn parse_uid_hex(uid_str: &str) -> Result<u64, VialError> {
@@ -109,9 +120,26 @@ pub fn export_vil_to_string(snapshot: &KeyboardSnapshot) -> Result<String, VialE
         encoder_layout,
         layout,
         macros: macros_to_vil_values(&snapshot.macros),
-        tap_dance: Vec::new(),
-        combo: Vec::new(),
-        key_override: Vec::new(),
+        tap_dance: snapshot
+            .tap_dance
+            .iter()
+            .map(TapDanceEntry::to_vil_value)
+            .collect(),
+        combo: snapshot
+            .combos
+            .iter()
+            .map(ComboEntry::to_vil_value)
+            .collect(),
+        key_override: snapshot
+            .key_overrides
+            .iter()
+            .map(KeyOverrideEntry::to_vil_value)
+            .collect(),
+        alt_repeat_key: snapshot
+            .alt_repeat_keys
+            .iter()
+            .map(AltRepeatKeyEntry::to_vil_value)
+            .collect(),
         vial_protocol: Some(snapshot.vial_protocol),
         via_protocol: Some(snapshot.via_protocol),
     };
@@ -305,6 +333,10 @@ pub fn apply_vil_backup<T: HidTransport>(
         skipped_out_of_bounds: 0,
         macros_updated: 0,
         macros_skipped_locked: false,
+        tap_dances_updated: 0,
+        combos_updated: 0,
+        key_overrides_updated: 0,
+        alt_repeat_keys_updated: 0,
     };
 
     // 1. Restore physical layout options when present
@@ -400,6 +432,43 @@ pub fn apply_vil_backup<T: HidTransport>(
             } else {
                 summary.macros_skipped_locked = true;
             }
+        }
+    }
+
+    // 5. Restore dynamic entries (Tap Dance, Combos, Key Overrides, Alt Repeat Key)
+    let td_count = usize::from(kb.snapshot().tap_dance_count);
+    for (idx, val) in backup.tap_dance.iter().take(td_count).enumerate() {
+        let entry = TapDanceEntry::from_vil_value(val, vial_protocol)?;
+        if kb.snapshot().tap_dance[idx] != entry {
+            kb.set_tap_dance(idx as u8, entry)?;
+            summary.tap_dances_updated += 1;
+        }
+    }
+
+    let combo_count = usize::from(kb.snapshot().combo_count);
+    for (idx, val) in backup.combo.iter().take(combo_count).enumerate() {
+        let entry = ComboEntry::from_vil_value(val, vial_protocol)?;
+        if kb.snapshot().combos[idx] != entry {
+            kb.set_combo(idx as u8, entry)?;
+            summary.combos_updated += 1;
+        }
+    }
+
+    let ko_count = usize::from(kb.snapshot().key_override_count);
+    for (idx, val) in backup.key_override.iter().take(ko_count).enumerate() {
+        let entry = KeyOverrideEntry::from_vil_value(val, vial_protocol)?;
+        if kb.snapshot().key_overrides[idx] != entry {
+            kb.set_key_override(idx as u8, entry)?;
+            summary.key_overrides_updated += 1;
+        }
+    }
+
+    let arep_count = usize::from(kb.snapshot().alt_repeat_key_count);
+    for (idx, val) in backup.alt_repeat_key.iter().take(arep_count).enumerate() {
+        let entry = AltRepeatKeyEntry::from_vil_value(val, vial_protocol)?;
+        if kb.snapshot().alt_repeat_keys[idx] != entry {
+            kb.set_alt_repeat_key(idx as u8, entry)?;
+            summary.alt_repeat_keys_updated += 1;
         }
     }
 
