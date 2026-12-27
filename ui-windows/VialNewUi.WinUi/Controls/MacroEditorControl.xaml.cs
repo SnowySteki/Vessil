@@ -15,9 +15,6 @@ namespace VialNewUi.WinUi.Controls;
 /// </summary>
 public sealed partial class MacroEditorControl : UserControl
 {
-    private const uint VialProtocolAdvancedMacros = 2;
-    private const uint VialProtocolExtMacros = 5;
-
     private ulong? _sessionId;
     private SemaphoreSlim? _sessionLock;
     private KeyboardSnapshotDto? _snapshot;
@@ -33,9 +30,11 @@ public sealed partial class MacroEditorControl : UserControl
     private bool _isReadOnly;
     private bool _useMacLabels;
     private bool _isBusy;
+    private bool _isUnlockBusy;
     private bool _isRecording;
     private bool _isDirty;
 
+    private readonly DispatcherTimer _measureDebounceTimer;
     private UIElement? _keyCaptureHost;
     private readonly List<RecordedKeyEventDto> _recordedEvents = [];
     private readonly Stopwatch _recordStopwatch = new();
@@ -48,6 +47,13 @@ public sealed partial class MacroEditorControl : UserControl
     public MacroEditorControl()
     {
         InitializeComponent();
+        _measureDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _measureDebounceTimer.Tick += (_, _) =>
+        {
+            _measureDebounceTimer.Stop();
+            RecomputeMemoryAndDirty();
+            UpdateActionStates();
+        };
     }
 
     /// <summary>
@@ -100,6 +106,7 @@ public sealed partial class MacroEditorControl : UserControl
 
     public void ClearSession()
     {
+        _measureDebounceTimer.Stop();
         StopRecordingIfActive();
         _sessionId = null;
         _snapshot = null;
@@ -132,6 +139,12 @@ public sealed partial class MacroEditorControl : UserControl
         {
             _snapshot.Unlocked = unlocked;
         }
+        UpdateActionStates();
+    }
+
+    public void SetUnlockBusy(bool unlockBusy)
+    {
+        _isUnlockBusy = unlockBusy;
         UpdateActionStates();
     }
 
@@ -179,8 +192,15 @@ public sealed partial class MacroEditorControl : UserControl
         UpdateActionStates();
     }
 
-    private bool SupportsDelays => (_snapshot?.VialProtocol ?? 0) >= VialProtocolAdvancedMacros;
-    private bool SupportsExtendedKeycodes => (_snapshot?.VialProtocol ?? 0) >= VialProtocolExtMacros;
+    private bool SupportsDelays => _snapshot?.MacroSupportsDelays == true;
+    private bool SupportsExtendedKeycodes => _snapshot?.MacroSupportsExtKeycodes == true;
+
+    private void ScheduleDebouncedMeasure()
+    {
+        _isDirty = !AreMacrosEqual(_savedMacros, _draftMacros);
+        _measureDebounceTimer.Stop();
+        _measureDebounceTimer.Start();
+    }
 
     private static List<List<MacroActionDto>> CloneMacros(List<List<MacroActionDto>> source) =>
         source.Select(slot => slot.Select(a => a.Clone()).ToList()).ToList();
@@ -424,10 +444,11 @@ public sealed partial class MacroEditorControl : UserControl
             Width = 32,
             Height = 32,
             Padding = new Thickness(0),
-            IsEnabled = index > 0
+            IsEnabled = index > 0 && !_isBusy
         };
-        ToolTipService.SetToolTip(upBtn, "Move step up");
         upBtn.Click += (_, _) => MoveStep(index, -1);
+        var upWrap = new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = upBtn };
+        ToolTipService.SetToolTip(upWrap, index > 0 ? "Move step up" : "Already the first step");
 
         var downBtn = new Button
         {
@@ -435,23 +456,25 @@ public sealed partial class MacroEditorControl : UserControl
             Width = 32,
             Height = 32,
             Padding = new Thickness(0),
-            IsEnabled = index < totalCount - 1
+            IsEnabled = index < totalCount - 1 && !_isBusy
         };
-        ToolTipService.SetToolTip(downBtn, "Move step down");
         downBtn.Click += (_, _) => MoveStep(index, 1);
+        var downWrap = new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = downBtn };
+        ToolTipService.SetToolTip(downWrap, index < totalCount - 1 ? "Move step down" : "Already the last step");
 
         var deleteBtn = new Button
         {
             Content = "✕",
             Width = 32,
             Height = 32,
-            Padding = new Thickness(0)
+            Padding = new Thickness(0),
+            IsEnabled = !_isBusy
         };
         ToolTipService.SetToolTip(deleteBtn, "Remove step");
         deleteBtn.Click += (_, _) => RemoveStep(index);
 
-        controls.Children.Add(upBtn);
-        controls.Children.Add(downBtn);
+        controls.Children.Add(upWrap);
+        controls.Children.Add(downWrap);
         controls.Children.Add(deleteBtn);
         Grid.SetColumn(controls, 2);
         grid.Children.Add(controls);
@@ -471,12 +494,15 @@ public sealed partial class MacroEditorControl : UserControl
         {
             Text = action.Text ?? string.Empty,
             PlaceholderText = "Text to type...",
+            IsEnabled = !_isBusy,
             VerticalAlignment = VerticalAlignment.Center
         };
         box.TextChanged += (_, _) =>
         {
             action.Text = box.Text;
-            OnDraftChanged(rebuildSlots: false);
+            // Debounce EEPROM measurement while typing so rapid keystrokes never hitch.
+            ScheduleDebouncedMeasure();
+            UpdateActionStates();
         };
         return box;
     }
@@ -532,21 +558,39 @@ public sealed partial class MacroEditorControl : UserControl
             VerticalAlignment = VerticalAlignment.Center
         };
 
+        var chipClick = async (int? kIdx) =>
+        {
+            try
+            {
+                await PickKeyForStepAsync(stepIndex, kIdx);
+            }
+            catch (Exception ex)
+            {
+                AppLog.LogError("MacroKeyPicker", ex);
+                StatusMessage?.Invoke(this, $"Could not open key picker: {ex.Message}");
+            }
+        };
+
         List<KeycodeLabelDto> keys = action.Keycodes ??= [];
         for (int k = 0; k < keys.Count; k++)
         {
             int keyIndex = k;
             KeycodeLabelDto kc = keys[k];
-            string display = string.IsNullOrEmpty(kc.Label) ? kc.QmkId : kc.Label;
+            string display = kc.GetDisplayLabel(_useMacLabels);
+            if (string.IsNullOrEmpty(display))
+            {
+                display = kc.QmkId;
+            }
 
             var chip = new Button
             {
                 Content = display,
                 Padding = new Thickness(10, 4, 10, 4),
-                CornerRadius = new CornerRadius(6)
+                CornerRadius = new CornerRadius(6),
+                IsEnabled = !_isBusy
             };
             ToolTipService.SetToolTip(chip, $"{kc.QmkId} (0x{kc.Code:X4}) — click to change or remove");
-            chip.Click += async (_, _) => await PickKeyForStepAsync(stepIndex, keyIndex);
+            chip.Click += (_, _) => _ = chipClick(keyIndex);
             panel.Children.Add(chip);
         }
 
@@ -554,9 +598,10 @@ public sealed partial class MacroEditorControl : UserControl
         {
             Content = "+ Key",
             Padding = new Thickness(10, 4, 10, 4),
-            CornerRadius = new CornerRadius(6)
+            CornerRadius = new CornerRadius(6),
+            IsEnabled = !_isBusy
         };
-        addKeyBtn.Click += async (_, _) => await PickKeyForStepAsync(stepIndex, keyIndex: null);
+        addKeyBtn.Click += (_, _) => _ = chipClick(null);
         panel.Children.Add(addKeyBtn);
 
         return new ScrollViewer
@@ -583,7 +628,13 @@ public sealed partial class MacroEditorControl : UserControl
             ? keys[keyIndex.Value]
             : null;
 
-        uint protocol = _snapshot.VialProtocol;
+        using IDisposable? dialogScope = UiDialogGate.TryEnterContentDialog();
+        if (dialogScope is null)
+        {
+            return;
+        }
+
+        uint protocol = _snapshot.EffectiveKeycodeProtocol;
         bool allowExt = SupportsExtendedKeycodes;
 
         var searchBox = new TextBox
@@ -701,9 +752,13 @@ public sealed partial class MacroEditorControl : UserControl
             SecondaryButtonText = existing is null ? null : "Remove Key",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = chosen is not null,
             RequestedTheme = ActualTheme,
             XamlRoot = XamlRoot
         };
+
+        list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = chosen is not null;
+        rawInput.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = chosen is not null;
 
         ContentDialogResult result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Secondary && keyIndex.HasValue && keyIndex.Value < keys.Count)
@@ -891,7 +946,7 @@ public sealed partial class MacroEditorControl : UserControl
         FinishRecording();
     }
 
-    private void FinishRecording()
+    private async void FinishRecording()
     {
         if (!_isRecording)
         {
@@ -902,36 +957,41 @@ public sealed partial class MacroEditorControl : UserControl
 
         if (_snapshot is null || _recordedEvents.Count == 0 || _selectedSlot < 0 || _selectedSlot >= _draftMacros.Count)
         {
+            _recordedEvents.Clear();
             StatusMessage?.Invoke(this, "Recording stopped (no keystrokes captured).");
             return;
         }
 
+        List<RecordedKeyEventDto> snapshotEvents = [.. _recordedEvents];
+        _recordedEvents.Clear();
+        uint kcProto = _snapshot.EffectiveKeycodeProtocol;
+        uint macroProto = _snapshot.EffectiveMacroProtocol;
+        int slot = _selectedSlot;
+        bool append = RecordAppendToggle.IsOn;
+        bool includeDelays = SupportsDelays && RecordDelaysToggle.IsOn;
+
         try
         {
-            bool includeDelays = SupportsDelays && RecordDelaysToggle.IsOn;
-            List<MacroActionDto> optimized = VialCoreClient.OptimizeMacroEvents(
-                _snapshot.EffectiveKeycodeProtocol,
-                _snapshot.EffectiveMacroProtocol,
-                _recordedEvents,
-                includeDelays);
+            List<MacroActionDto> optimized = await Task.Run(() =>
+                VialCoreClient.OptimizeMacroEvents(kcProto, macroProto, snapshotEvents, includeDelays));
 
-            if (!RecordAppendToggle.IsOn)
+            if (slot < 0 || slot >= _draftMacros.Count)
             {
-                _draftMacros[_selectedSlot].Clear();
+                return;
             }
-            _draftMacros[_selectedSlot].AddRange(optimized);
+            if (!append)
+            {
+                _draftMacros[slot].Clear();
+            }
+            _draftMacros[slot].AddRange(optimized);
 
             OnDraftChanged(rebuildSlots: true);
             RebuildStepsList();
-            StatusMessage?.Invoke(this, $"Recorded {optimized.Count} macro {(optimized.Count == 1 ? "step" : "steps")} into M{_selectedSlot}.");
+            StatusMessage?.Invoke(this, $"Recorded {optimized.Count} macro {(optimized.Count == 1 ? "step" : "steps")} into M{slot}.");
         }
         catch (Exception ex)
         {
             StatusMessage?.Invoke(this, $"Could not process recorded keys: {ex.Message}");
-        }
-        finally
-        {
-            _recordedEvents.Clear();
         }
     }
 
@@ -1024,6 +1084,7 @@ public sealed partial class MacroEditorControl : UserControl
 
         _isBusy = true;
         UpdateActionStates();
+        RebuildStepsList();
 
         try
         {
@@ -1031,6 +1092,10 @@ public sealed partial class MacroEditorControl : UserControl
             await _sessionLock.WaitAsync();
             try
             {
+                if (_isReadOnly || _sessionId != sid)
+                {
+                    return;
+                }
                 result = await Task.Run(() => VialCoreClient.SetMacros(sid, payload));
             }
             finally
@@ -1058,6 +1123,7 @@ public sealed partial class MacroEditorControl : UserControl
         finally
         {
             _isBusy = false;
+            RebuildStepsList();
             UpdateActionStates();
         }
     }
@@ -1120,7 +1186,7 @@ public sealed partial class MacroEditorControl : UserControl
         bool unlocked = _snapshot?.Unlocked == true;
 
         LockedBanner.Visibility = hasSession && !unlocked ? Visibility.Visible : Visibility.Collapsed;
-        UnlockButton.IsEnabled = hasSession && !_isReadOnly && !_isBusy;
+        UnlockButton.IsEnabled = hasSession && !_isReadOnly && !_isBusy && !_isUnlockBusy;
         ToolTipService.SetToolTip(
             UnlockTooltipWrapper,
             _isReadOnly
@@ -1177,11 +1243,21 @@ public sealed partial class MacroEditorControl : UserControl
     };
 
     /// <summary>
-    /// Maps Windows VirtualKey + scan code flags to standard 8-bit QMK HID basic keycodes.
+    /// Maps physical PS/2 Set-1 scan codes (layout-independent for non-US keyboards) first,
+    /// falling back to Windows VirtualKey values when a scan code is unavailable.
     /// </summary>
     private static ushort? MapVirtualKeyToQmk(VirtualKey key, uint scanCode, bool isExtended)
     {
-        // Letters A-Z (VirtualKey 0x41..0x5A -> KC_A 0x04..0x1D)
+        if (scanCode != 0)
+        {
+            ushort? fromScan = MapScanCodeSet1ToQmk(scanCode, isExtended);
+            if (fromScan.HasValue)
+            {
+                return fromScan;
+            }
+        }
+
+        // Fallback: Letters A-Z (VirtualKey 0x41..0x5A -> KC_A 0x04..0x1D)
         if (key is >= VirtualKey.A and <= VirtualKey.Z)
         {
             return (ushort)(0x0004 + (key - VirtualKey.A));
@@ -1271,6 +1347,125 @@ public sealed partial class MacroEditorControl : UserControl
             (VirtualKey)188 => 0x0036, // ,
             (VirtualKey)190 => 0x0037, // .
             (VirtualKey)191 => 0x0038, // /
+            _ => null
+        };
+    }
+
+    private static ushort? MapScanCodeSet1ToQmk(uint scanCode, bool isExtended)
+    {
+        if (isExtended)
+        {
+            return scanCode switch
+            {
+                0x1C => 0x0058, // KP Enter
+                0x1D => 0x00E4, // RCtrl
+                0x35 => 0x0054, // KP /
+                0x38 => 0x00E6, // RAlt
+                0x47 => 0x004A, // Home
+                0x48 => 0x0052, // Up
+                0x49 => 0x004B, // PageUp
+                0x4B => 0x0050, // Left
+                0x4D => 0x004F, // Right
+                0x4F => 0x004D, // End
+                0x50 => 0x0051, // Down
+                0x51 => 0x004E, // PageDown
+                0x52 => 0x0049, // Insert
+                0x53 => 0x004C, // Delete
+                0x5B => 0x00E3, // LGui
+                0x5C => 0x00E7, // RGui
+                0x5D => 0x0065, // Application
+                _ => null
+            };
+        }
+
+        return scanCode switch
+        {
+            0x01 => 0x0029, // Esc
+            0x02 => 0x001E, // 1
+            0x03 => 0x001F, // 2
+            0x04 => 0x0020, // 3
+            0x05 => 0x0021, // 4
+            0x06 => 0x0022, // 5
+            0x07 => 0x0023, // 6
+            0x08 => 0x0024, // 7
+            0x09 => 0x0025, // 8
+            0x0A => 0x0026, // 9
+            0x0B => 0x0027, // 0
+            0x0C => 0x002D, // -
+            0x0D => 0x002E, // =
+            0x0E => 0x002A, // Backspace
+            0x0F => 0x002B, // Tab
+            0x10 => 0x0014, // Q
+            0x11 => 0x001A, // W
+            0x12 => 0x0008, // E
+            0x13 => 0x0015, // R
+            0x14 => 0x0017, // T
+            0x15 => 0x001C, // Y
+            0x16 => 0x0018, // U
+            0x17 => 0x000C, // I
+            0x18 => 0x0012, // O
+            0x19 => 0x0013, // P
+            0x1A => 0x002F, // [
+            0x1B => 0x0030, // ]
+            0x1C => 0x0028, // Enter
+            0x1D => 0x00E0, // LCtrl
+            0x1E => 0x0004, // A
+            0x1F => 0x0016, // S
+            0x20 => 0x0007, // D
+            0x21 => 0x0009, // F
+            0x22 => 0x000A, // G
+            0x23 => 0x000B, // H
+            0x24 => 0x000D, // J
+            0x25 => 0x000E, // K
+            0x26 => 0x000F, // L
+            0x27 => 0x0033, // ;
+            0x28 => 0x0034, // '
+            0x29 => 0x0035, // `
+            0x2A => 0x00E1, // LShift
+            0x2B => 0x0031, // \
+            0x2C => 0x001D, // Z
+            0x2D => 0x001B, // X
+            0x2E => 0x0006, // C
+            0x2F => 0x0019, // V
+            0x30 => 0x0005, // B
+            0x31 => 0x0011, // N
+            0x32 => 0x0010, // M
+            0x33 => 0x0036, // ,
+            0x34 => 0x0037, // .
+            0x35 => 0x0038, // /
+            0x36 => 0x00E5, // RShift
+            0x37 => 0x0055, // KP *
+            0x38 => 0x00E2, // LAlt
+            0x39 => 0x002C, // Space
+            0x3A => 0x0039, // CapsLock
+            0x3B => 0x003A, // F1
+            0x3C => 0x003B, // F2
+            0x3D => 0x003C, // F3
+            0x3E => 0x003D, // F4
+            0x3F => 0x003E, // F5
+            0x40 => 0x003F, // F6
+            0x41 => 0x0040, // F7
+            0x42 => 0x0041, // F8
+            0x43 => 0x0042, // F9
+            0x44 => 0x0043, // F10
+            0x45 => 0x0053, // NumLock
+            0x46 => 0x0047, // ScrollLock
+            0x47 => 0x005F, // KP 7
+            0x48 => 0x0060, // KP 8
+            0x49 => 0x0061, // KP 9
+            0x4A => 0x0056, // KP -
+            0x4B => 0x005C, // KP 4
+            0x4C => 0x005D, // KP 5
+            0x4D => 0x005E, // KP 6
+            0x4E => 0x0057, // KP +
+            0x4F => 0x0059, // KP 1
+            0x50 => 0x005A, // KP 2
+            0x51 => 0x005B, // KP 3
+            0x52 => 0x0062, // KP 0
+            0x53 => 0x0063, // KP .
+            0x56 => 0x0064, // ISO Non-US \
+            0x57 => 0x0044, // F11
+            0x58 => 0x0045, // F12
             _ => null
         };
     }

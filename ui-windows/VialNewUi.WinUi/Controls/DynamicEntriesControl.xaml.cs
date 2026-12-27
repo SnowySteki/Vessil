@@ -93,7 +93,7 @@ public sealed partial class DynamicEntriesControl : UserControl
 
     public void SwitchKind(DynamicEntryKind kind)
     {
-        if (_kind == kind)
+        if (_kind == kind || _isBusy)
         {
             return;
         }
@@ -239,12 +239,17 @@ public sealed partial class DynamicEntriesControl : UserControl
             };
             btn.Click += (_, _) =>
             {
+                if (_isBusy)
+                {
+                    return;
+                }
                 _selectedIndex = idx;
                 LoadDraftForSelected();
                 RebuildSlotList();
                 RebuildEditorFields();
                 UpdateSaveState();
             };
+            btn.IsEnabled = !_isBusy;
             SlotListPanel.Children.Add(btn);
         }
     }
@@ -462,24 +467,32 @@ public sealed partial class DynamicEntriesControl : UserControl
         };
         btn.Click += async (_, _) =>
         {
-            if (_snapshot is null)
+            try
             {
-                return;
+                if (_snapshot is null || _isBusy)
+                {
+                    return;
+                }
+                KeycodeLabelDto? picked = await KeycodePickerDialog.ShowAsync(
+                    XamlRoot,
+                    $"Choose {label}",
+                    _catalog,
+                    _snapshot.EffectiveKeycodeProtocol,
+                    _useMacLabels,
+                    current,
+                    allowClear: true,
+                    requestedTheme: ActualTheme);
+                if (picked is not null && !_isBusy)
+                {
+                    setter(picked);
+                    RebuildEditorFields();
+                    UpdateSaveState();
+                }
             }
-            KeycodeLabelDto? picked = await KeycodePickerDialog.ShowAsync(
-                XamlRoot,
-                $"Choose {label}",
-                _catalog,
-                _snapshot.VialProtocol,
-                _useMacLabels,
-                current,
-                allowClear: true,
-                requestedTheme: ActualTheme);
-            if (picked is not null)
+            catch (Exception ex)
             {
-                setter(picked);
-                RebuildEditorFields();
-                UpdateSaveState();
+                AppLog.LogError("DynamicKeyPicker", ex);
+                StatusMessage?.Invoke(this, $"Could not open key picker: {ex.Message}");
             }
         };
         return WrapLabeledRow(label, btn);
@@ -545,48 +558,72 @@ public sealed partial class DynamicEntriesControl : UserControl
             return;
         }
 
-        ulong sid = _sessionId.Value;
+        ulong expectedSid = _sessionId.Value;
+        DynamicEntryKind savedKind = _kind;
         byte idx = (byte)_selectedIndex;
+        TapDanceEntryDto? tdPayload = _draftTd?.Clone();
+        ComboEntryDto? comboPayload = _draftCombo?.Clone();
+        KeyOverrideEntryDto? koPayload = _draftKo?.Clone();
+        AltRepeatKeyEntryDto? arepPayload = _draftArep?.Clone();
+
         _isBusy = true;
         UpdateSaveState();
+        RebuildSlotList();
 
         try
         {
             await _sessionLock.WaitAsync();
             try
             {
-                switch (_kind)
+                if (_isReadOnly || _sessionId != expectedSid)
                 {
-                    case DynamicEntryKind.TapDance when _draftTd is not null:
-                        TapDanceEntryDto savedTd = await Task.Run(() => VialCoreClient.SetTapDance(sid, idx, _draftTd));
-                        if (_sessionId == sid && _snapshot is not null)
+                    return;
+                }
+
+                switch (savedKind)
+                {
+                    case DynamicEntryKind.TapDance when tdPayload is not null:
+                        TapDanceEntryDto savedTd = await Task.Run(() => VialCoreClient.SetTapDance(expectedSid, idx, tdPayload));
+                        if (_sessionId == expectedSid && _snapshot is not null)
                         {
                             _snapshot.TapDance[idx] = savedTd;
-                            _draftTd = savedTd.Clone();
+                            if (_kind == savedKind && _selectedIndex == idx)
+                            {
+                                _draftTd = savedTd.Clone();
+                            }
                         }
                         break;
-                    case DynamicEntryKind.Combo when _draftCombo is not null:
-                        ComboEntryDto savedCombo = await Task.Run(() => VialCoreClient.SetCombo(sid, idx, _draftCombo));
-                        if (_sessionId == sid && _snapshot is not null)
+                    case DynamicEntryKind.Combo when comboPayload is not null:
+                        ComboEntryDto savedCombo = await Task.Run(() => VialCoreClient.SetCombo(expectedSid, idx, comboPayload));
+                        if (_sessionId == expectedSid && _snapshot is not null)
                         {
                             _snapshot.Combos[idx] = savedCombo;
-                            _draftCombo = savedCombo.Clone();
+                            if (_kind == savedKind && _selectedIndex == idx)
+                            {
+                                _draftCombo = savedCombo.Clone();
+                            }
                         }
                         break;
-                    case DynamicEntryKind.KeyOverride when _draftKo is not null:
-                        KeyOverrideEntryDto savedKo = await Task.Run(() => VialCoreClient.SetKeyOverride(sid, idx, _draftKo));
-                        if (_sessionId == sid && _snapshot is not null)
+                    case DynamicEntryKind.KeyOverride when koPayload is not null:
+                        KeyOverrideEntryDto savedKo = await Task.Run(() => VialCoreClient.SetKeyOverride(expectedSid, idx, koPayload));
+                        if (_sessionId == expectedSid && _snapshot is not null)
                         {
                             _snapshot.KeyOverrides[idx] = savedKo;
-                            _draftKo = savedKo.Clone();
+                            if (_kind == savedKind && _selectedIndex == idx)
+                            {
+                                _draftKo = savedKo.Clone();
+                            }
                         }
                         break;
-                    case DynamicEntryKind.AltRepeatKey when _draftArep is not null:
-                        AltRepeatKeyEntryDto savedArep = await Task.Run(() => VialCoreClient.SetAltRepeatKey(sid, idx, _draftArep));
-                        if (_sessionId == sid && _snapshot is not null)
+                    case DynamicEntryKind.AltRepeatKey when arepPayload is not null:
+                        AltRepeatKeyEntryDto savedArep = await Task.Run(() => VialCoreClient.SetAltRepeatKey(expectedSid, idx, arepPayload));
+                        if (_sessionId == expectedSid && _snapshot is not null)
                         {
                             _snapshot.AltRepeatKeys[idx] = savedArep;
-                            _draftArep = savedArep.Clone();
+                            if (_kind == savedKind && _selectedIndex == idx)
+                            {
+                                _draftArep = savedArep.Clone();
+                            }
                         }
                         break;
                 }
@@ -596,17 +633,24 @@ public sealed partial class DynamicEntriesControl : UserControl
                 _sessionLock.Release();
             }
 
-            RebuildSlotList();
-            RebuildEditorFields();
-            StatusMessage?.Invoke(this, $"Saved {SlotTitle(idx)}.");
+            if (_sessionId == expectedSid && _kind == savedKind)
+            {
+                RebuildSlotList();
+                if (_selectedIndex == idx)
+                {
+                    RebuildEditorFields();
+                }
+                StatusMessage?.Invoke(this, $"Saved {FeatureName(savedKind)} slot {idx}.");
+            }
         }
         catch (Exception ex)
         {
-            StatusMessage?.Invoke(this, $"Could not save {SlotTitle(idx)}: {ex.Message}");
+            StatusMessage?.Invoke(this, $"Could not save {FeatureName(savedKind)} slot {idx}: {ex.Message}");
         }
         finally
         {
             _isBusy = false;
+            RebuildSlotList();
             UpdateSaveState();
         }
     }

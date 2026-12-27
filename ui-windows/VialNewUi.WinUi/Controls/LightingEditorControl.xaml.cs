@@ -1,4 +1,3 @@
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -10,6 +9,8 @@ namespace VialNewUi.WinUi.Controls;
 
 /// <summary>
 /// Step 4C Lighting tab supporting QMK Backlight, QMK RGBLight, and VialRGB.
+/// Slider drags are coalesced into a single-flight sender (~40 ms spacing) so dragging
+/// smoothly updates hardware without piling up hundreds of USB HID writes.
 /// </summary>
 public sealed partial class LightingEditorControl : UserControl
 {
@@ -18,6 +19,10 @@ public sealed partial class LightingEditorControl : UserControl
     private LightingStateDto? _lighting;
     private bool _isReadOnly;
     private bool _suppressEvents;
+
+    private readonly Dictionary<string, (LightingUpdateDto Update, string Label)> _pendingUpdates = [];
+    private readonly object _pendingSync = new();
+    private bool _isDrainingUpdates;
 
     public event EventHandler<string>? StatusMessage;
 
@@ -32,6 +37,7 @@ public sealed partial class LightingEditorControl : UserControl
         SemaphoreSlim sessionLock,
         bool isReadOnly)
     {
+        ClearPendingUpdates();
         _sessionId = sessionId;
         _sessionLock = sessionLock;
         _lighting = snapshot.Lighting;
@@ -43,16 +49,29 @@ public sealed partial class LightingEditorControl : UserControl
     public void SetReadOnly(bool isReadOnly)
     {
         _isReadOnly = isReadOnly;
+        if (isReadOnly)
+        {
+            ClearPendingUpdates();
+        }
         UpdateEnabledState();
     }
 
     public void ClearSession()
     {
+        ClearPendingUpdates();
         _sessionId = null;
         _lighting = null;
         UnsupportedCard.Visibility = Visibility.Visible;
         EditorGrid.Visibility = Visibility.Collapsed;
         UpdateEnabledState();
+    }
+
+    private void ClearPendingUpdates()
+    {
+        lock (_pendingSync)
+        {
+            _pendingUpdates.Clear();
+        }
     }
 
     private bool HasAnyLighting =>
@@ -146,7 +165,10 @@ public sealed partial class LightingEditorControl : UserControl
 
     private void UpdateEnabledState()
     {
-        bool editable = _sessionId.HasValue && HasAnyLighting && !_isReadOnly;
+        bool hasSession = _sessionId.HasValue && HasAnyLighting;
+        bool editable = hasSession && !_isReadOnly;
+
+        ReadOnlyNotice.Visibility = hasSession && _isReadOnly ? Visibility.Visible : Visibility.Collapsed;
 
         VialRgbEffectCombo.IsEnabled = editable;
         VialRgbBrightnessSlider.IsEnabled = editable;
@@ -169,46 +191,112 @@ public sealed partial class LightingEditorControl : UserControl
                 : "Turn off Read-Only Safety to change or save lighting settings.");
     }
 
-    private async Task ApplyUpdateAsync(LightingUpdateDto payload, string label)
+    /// <summary>
+    /// Stores only the latest pending update per channel key and drains them one at a time.
+    /// </summary>
+    private void EnqueueUpdate(string channelKey, LightingUpdateDto payload, string label)
     {
         if (_suppressEvents || !_sessionId.HasValue || _sessionLock is null || _isReadOnly)
         {
             return;
         }
-        ulong sid = _sessionId.Value;
-        try
+
+        ulong expectedSid = _sessionId.Value;
+        bool startWorker;
+        lock (_pendingSync)
         {
-            await _sessionLock.WaitAsync();
-            try
+            _pendingUpdates[channelKey] = (payload, label);
+            startWorker = !_isDrainingUpdates;
+            if (startWorker)
             {
-                LightingStateDto updated = await Task.Run(() => VialCoreClient.SetLighting(sid, payload));
-                if (_sessionId == sid)
-                {
-                    _lighting = updated;
-                }
+                _isDrainingUpdates = true;
             }
-            finally
-            {
-                _sessionLock.Release();
-            }
-            StatusMessage?.Invoke(this, $"Updated {label}.");
         }
-        catch (Exception ex)
+
+        if (startWorker)
         {
-            StatusMessage?.Invoke(this, $"Could not update {label}: {ex.Message}");
+            _ = DrainPendingUpdatesAsync(expectedSid);
         }
     }
 
-    private async void VialRgbEffectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async Task DrainPendingUpdatesAsync(ulong expectedSid)
+    {
+        try
+        {
+            while (true)
+            {
+                // Brief pacing window coalesces rapid slider drags into one packet.
+                await Task.Delay(40);
+
+                KeyValuePair<string, (LightingUpdateDto Update, string Label)> next;
+                lock (_pendingSync)
+                {
+                    if (_pendingUpdates.Count == 0 || _isReadOnly || _sessionId != expectedSid)
+                    {
+                        _pendingUpdates.Clear();
+                        _isDrainingUpdates = false;
+                        return;
+                    }
+                    next = _pendingUpdates.First();
+                    _pendingUpdates.Remove(next.Key);
+                }
+
+                if (_sessionLock is not { } sessionLock)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await sessionLock.WaitAsync();
+                    try
+                    {
+                        if (_isReadOnly || _sessionId != expectedSid)
+                        {
+                            ClearPendingUpdates();
+                            return;
+                        }
+                        LightingStateDto updated = await Task.Run(() => VialCoreClient.SetLighting(expectedSid, next.Value.Update));
+                        if (_sessionId == expectedSid)
+                        {
+                            _lighting = updated;
+                        }
+                    }
+                    finally
+                    {
+                        sessionLock.Release();
+                    }
+                    StatusMessage?.Invoke(this, $"Updated {next.Value.Label}.");
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage?.Invoke(this, $"Could not update {next.Value.Label}: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.LogError("LightingDrain", ex);
+        }
+        finally
+        {
+            lock (_pendingSync)
+            {
+                _isDrainingUpdates = false;
+            }
+        }
+    }
+
+    private void VialRgbEffectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressEvents || VialRgbEffectCombo.SelectedItem is not LightingEffectInfoDto ef)
         {
             return;
         }
-        await ApplyUpdateAsync(LightingUpdateDto.VialRgbMode(ef.Id), $"VialRGB effect ({ef.Name})");
+        EnqueueUpdate("vialrgb_mode", LightingUpdateDto.VialRgbMode(ef.Id), $"VialRGB effect ({ef.Name})");
     }
 
-    private async void VialRgbBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    private void VialRgbBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         byte val = (byte)Math.Clamp(Math.Round(e.NewValue), 0, 255);
         VialRgbBrightnessValue.Text = val.ToString();
@@ -217,12 +305,13 @@ public sealed partial class LightingEditorControl : UserControl
             return;
         }
         _lighting.VialRgb.Val = val;
-        await ApplyUpdateAsync(
+        EnqueueUpdate(
+            "vialrgb_color",
             LightingUpdateDto.VialRgbColor(_lighting.VialRgb.Hue, _lighting.VialRgb.Sat, val),
             "VialRGB brightness");
     }
 
-    private async void VialRgbSpeedSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    private void VialRgbSpeedSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         byte val = (byte)Math.Clamp(Math.Round(e.NewValue), 0, 255);
         VialRgbSpeedValue.Text = val.ToString();
@@ -230,35 +319,44 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(LightingUpdateDto.VialRgbSpeed(val), "VialRGB speed");
+        EnqueueUpdate("vialrgb_speed", LightingUpdateDto.VialRgbSpeed(val), "VialRGB speed");
     }
 
     private async void VialRgbColorButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_lighting?.VialRgb is not { } vrgb)
+        try
         {
-            return;
+            if (_isReadOnly || !_sessionId.HasValue || _lighting?.VialRgb is not { } vrgb)
+            {
+                return;
+            }
+            ulong expectedSid = _sessionId.Value;
+            Color? picked = await ShowColorDialogAsync("Pick VialRGB Color", Hsv255ToColor(vrgb.Hue, vrgb.Sat, 255));
+            if (!picked.HasValue || _isReadOnly || _sessionId != expectedSid || _lighting?.VialRgb is not { } current)
+            {
+                return;
+            }
+            (byte h, byte s, _) = ColorToHsv255(picked.Value);
+            VialRgbColorSwatch.Background = new SolidColorBrush(Hsv255ToColor(h, s, 255));
+            EnqueueUpdate("vialrgb_color", LightingUpdateDto.VialRgbColor(h, s, current.Val), "VialRGB color");
         }
-        Color? picked = await ShowColorDialogAsync("Pick VialRGB Color", Hsv255ToColor(vrgb.Hue, vrgb.Sat, 255));
-        if (!picked.HasValue)
+        catch (Exception ex)
         {
-            return;
+            AppLog.LogError("VialRgbColorPicker", ex);
+            StatusMessage?.Invoke(this, $"Could not open color picker: {ex.Message}");
         }
-        (byte h, byte s, _) = ColorToHsv255(picked.Value);
-        VialRgbColorSwatch.Background = new SolidColorBrush(Hsv255ToColor(h, s, 255));
-        await ApplyUpdateAsync(LightingUpdateDto.VialRgbColor(h, s, vrgb.Val), "VialRGB color");
     }
 
-    private async void RgblightEffectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void RgblightEffectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressEvents || RgblightEffectCombo.SelectedItem is not LightingEffectInfoDto ef)
         {
             return;
         }
-        await ApplyUpdateAsync(LightingUpdateDto.RgblightEffect((byte)ef.Id), $"RGBLight effect ({ef.Name})");
+        EnqueueUpdate("rgblight_effect", LightingUpdateDto.RgblightEffect((byte)ef.Id), $"RGBLight effect ({ef.Name})");
     }
 
-    private async void RgblightBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    private void RgblightBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         byte val = (byte)Math.Clamp(Math.Round(e.NewValue), 0, 255);
         RgblightBrightnessValue.Text = val.ToString();
@@ -266,10 +364,10 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(LightingUpdateDto.RgblightBrightness(val), "RGBLight brightness");
+        EnqueueUpdate("rgblight_brightness", LightingUpdateDto.RgblightBrightness(val), "RGBLight brightness");
     }
 
-    private async void RgblightSpeedSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    private void RgblightSpeedSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         byte val = (byte)Math.Clamp(Math.Round(e.NewValue), 0, 255);
         RgblightSpeedValue.Text = val.ToString();
@@ -277,26 +375,35 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(LightingUpdateDto.RgblightSpeed(val), "RGBLight speed");
+        EnqueueUpdate("rgblight_speed", LightingUpdateDto.RgblightSpeed(val), "RGBLight speed");
     }
 
     private async void RgblightColorButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_lighting?.Rgblight is not { } rgb)
+        try
         {
-            return;
+            if (_isReadOnly || !_sessionId.HasValue || _lighting?.Rgblight is not { } rgb)
+            {
+                return;
+            }
+            ulong expectedSid = _sessionId.Value;
+            Color? picked = await ShowColorDialogAsync("Pick RGBLight Color", Hsv255ToColor(rgb.Hue, rgb.Sat, 255));
+            if (!picked.HasValue || _isReadOnly || _sessionId != expectedSid || _lighting?.Rgblight is not { } current)
+            {
+                return;
+            }
+            (byte h, byte s, _) = ColorToHsv255(picked.Value);
+            RgblightColorSwatch.Background = new SolidColorBrush(Hsv255ToColor(h, s, 255));
+            EnqueueUpdate("rgblight_color", LightingUpdateDto.RgblightColor(h, s, current.Brightness), "RGBLight color");
         }
-        Color? picked = await ShowColorDialogAsync("Pick RGBLight Color", Hsv255ToColor(rgb.Hue, rgb.Sat, 255));
-        if (!picked.HasValue)
+        catch (Exception ex)
         {
-            return;
+            AppLog.LogError("RgblightColorPicker", ex);
+            StatusMessage?.Invoke(this, $"Could not open color picker: {ex.Message}");
         }
-        (byte h, byte s, _) = ColorToHsv255(picked.Value);
-        RgblightColorSwatch.Background = new SolidColorBrush(Hsv255ToColor(h, s, 255));
-        await ApplyUpdateAsync(LightingUpdateDto.RgblightColor(h, s, rgb.Brightness), "RGBLight color");
     }
 
-    private async void BacklightBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    private void BacklightBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         byte val = (byte)Math.Clamp(Math.Round(e.NewValue), 0, 255);
         BacklightBrightnessValue.Text = val.ToString();
@@ -304,16 +411,17 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(LightingUpdateDto.BacklightBrightness(val), "backlight brightness");
+        EnqueueUpdate("backlight_brightness", LightingUpdateDto.BacklightBrightness(val), "backlight brightness");
     }
 
-    private async void BacklightBreathingToggle_Toggled(object sender, RoutedEventArgs e)
+    private void BacklightBreathingToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents || _lighting?.Backlight is null)
         {
             return;
         }
-        await ApplyUpdateAsync(
+        EnqueueUpdate(
+            "backlight_breathing",
             LightingUpdateDto.BacklightBreathing(BacklightBreathingToggle.IsOn),
             "backlight breathing");
     }
@@ -324,13 +432,17 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        ulong sid = _sessionId.Value;
+        ulong expectedSid = _sessionId.Value;
         try
         {
             await _sessionLock.WaitAsync();
             try
             {
-                await Task.Run(() => VialCoreClient.SaveLighting(sid));
+                if (_isReadOnly || _sessionId != expectedSid)
+                {
+                    return;
+                }
+                await Task.Run(() => VialCoreClient.SaveLighting(expectedSid));
             }
             finally
             {
@@ -346,11 +458,19 @@ public sealed partial class LightingEditorControl : UserControl
 
     private async Task<Color?> ShowColorDialogAsync(string title, Color initial)
     {
+        using IDisposable? dialogScope = UiDialogGate.TryEnterContentDialog();
+        if (dialogScope is null)
+        {
+            return null;
+        }
+
+        // Disable the brightness slider in the color picker because brightness is controlled
+        // separately by the main slider (otherwise dark picked shades snap back to V=255).
         var picker = new ColorPicker
         {
             Color = initial,
             IsAlphaEnabled = false,
-            IsColorSliderVisible = true,
+            IsColorSliderVisible = false,
             IsHexInputVisible = true
         };
         var dialog = new ContentDialog

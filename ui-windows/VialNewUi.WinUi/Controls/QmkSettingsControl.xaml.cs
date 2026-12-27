@@ -20,6 +20,7 @@ public sealed partial class QmkSettingsControl : UserControl
     private List<QmkSettingsTabDto> _visibleTabs = [];
     private Dictionary<ushort, uint> _savedValues = [];
     private Dictionary<ushort, uint> _draftValues = [];
+    private readonly List<TextBlock> _categoryLabels = [];
     private int _selectedTabIndex;
     private bool _isReadOnly;
     private bool _isBusy;
@@ -128,11 +129,20 @@ public sealed partial class QmkSettingsControl : UserControl
     private void RebuildCategoryList()
     {
         CategoryListPanel.Children.Clear();
+        _categoryLabels.Clear();
         for (int i = 0; i < _visibleTabs.Count; i++)
         {
             int idx = i;
             QmkSettingsTabDto tab = _visibleTabs[i];
             bool tabDirty = tab.Fields.Any(f => _draftValues.GetValueOrDefault(f.Qsid) != _savedValues.GetValueOrDefault(f.Qsid));
+
+            var label = new TextBlock
+            {
+                Text = tabDirty ? $"{tab.Name} *" : tab.Name,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold
+            };
+            _categoryLabels.Add(label);
 
             var btn = new ToggleButton
             {
@@ -141,20 +151,40 @@ public sealed partial class QmkSettingsControl : UserControl
                 Padding = new Thickness(12, 8, 12, 8),
                 CornerRadius = new CornerRadius(6),
                 IsChecked = i == _selectedTabIndex,
-                Content = new TextBlock
-                {
-                    Text = tabDirty ? $"{tab.Name} *" : tab.Name,
-                    FontSize = 14,
-                    FontWeight = FontWeights.SemiBold
-                }
+                Content = label
             };
             btn.Click += (_, _) =>
             {
                 _selectedTabIndex = idx;
-                RebuildCategoryList();
+                UpdateCategorySelections();
                 RebuildFields();
             };
             CategoryListPanel.Children.Add(btn);
+        }
+    }
+
+    private void UpdateCategorySelections()
+    {
+        for (int i = 0; i < CategoryListPanel.Children.Count; i++)
+        {
+            if (CategoryListPanel.Children[i] is ToggleButton tb)
+            {
+                tb.IsChecked = i == _selectedTabIndex;
+            }
+        }
+    }
+
+    private void UpdateCategoryDirtyMarkers()
+    {
+        for (int i = 0; i < _visibleTabs.Count && i < _categoryLabels.Count; i++)
+        {
+            QmkSettingsTabDto tab = _visibleTabs[i];
+            bool tabDirty = tab.Fields.Any(f => _draftValues.GetValueOrDefault(f.Qsid) != _savedValues.GetValueOrDefault(f.Qsid));
+            string desired = tabDirty ? $"{tab.Name} *" : tab.Name;
+            if (_categoryLabels[i].Text != desired)
+            {
+                _categoryLabels[i].Text = desired;
+            }
         }
     }
 
@@ -186,7 +216,7 @@ public sealed partial class QmkSettingsControl : UserControl
                 {
                     uint val = _draftValues.GetValueOrDefault(field.Qsid);
                     _draftValues[field.Qsid] = sw.IsOn ? (val | mask) : (val & ~mask);
-                    RebuildCategoryList();
+                    UpdateCategoryDirtyMarkers();
                     UpdateButtonStates();
                 };
                 FieldsPanel.Children.Add(sw);
@@ -227,7 +257,7 @@ public sealed partial class QmkSettingsControl : UserControl
                     if (_draftValues.GetValueOrDefault(field.Qsid) != clamped)
                     {
                         _draftValues[field.Qsid] = clamped;
-                        RebuildCategoryList();
+                        UpdateCategoryDirtyMarkers();
                         UpdateButtonStates();
                     }
                 };
@@ -262,10 +292,11 @@ public sealed partial class QmkSettingsControl : UserControl
             .Where(kv => _savedValues.GetValueOrDefault(kv.Key) != kv.Value)
             .ToList();
 
-        ulong sid = _sessionId.Value;
+        ulong expectedSid = _sessionId.Value;
         _isBusy = true;
         UpdateButtonStates();
 
+        int savedCount = 0;
         try
         {
             await _sessionLock.WaitAsync();
@@ -273,10 +304,15 @@ public sealed partial class QmkSettingsControl : UserControl
             {
                 foreach (KeyValuePair<ushort, uint> kv in changed)
                 {
+                    if (_isReadOnly || _sessionId != expectedSid)
+                    {
+                        break;
+                    }
                     ushort qsid = kv.Key;
                     uint val = kv.Value;
-                    await Task.Run(() => VialCoreClient.SetQmkSetting(sid, qsid, val));
-                    if (_sessionId == sid)
+                    await Task.Run(() => VialCoreClient.SetQmkSetting(expectedSid, qsid, val));
+                    savedCount++;
+                    if (_sessionId == expectedSid)
                     {
                         _savedValues[qsid] = val;
                         if (_snapshot is not null)
@@ -290,8 +326,11 @@ public sealed partial class QmkSettingsControl : UserControl
             {
                 _sessionLock.Release();
             }
-            RebuildCategoryList();
-            StatusMessage?.Invoke(this, $"Saved {changed.Count} QMK {(changed.Count == 1 ? "setting" : "settings")}.");
+
+            if (savedCount > 0)
+            {
+                StatusMessage?.Invoke(this, $"Saved {savedCount} QMK {(savedCount == 1 ? "setting" : "settings")}.");
+            }
         }
         catch (Exception ex)
         {
@@ -300,6 +339,7 @@ public sealed partial class QmkSettingsControl : UserControl
         finally
         {
             _isBusy = false;
+            UpdateCategoryDirtyMarkers();
             UpdateButtonStates();
         }
     }
@@ -311,39 +351,53 @@ public sealed partial class QmkSettingsControl : UserControl
             return;
         }
 
-        var confirm = new ContentDialog
-        {
-            Title = "Reset QMK Settings?",
-            Content = "Reset all QMK Settings on this keyboard back to firmware defaults?",
-            PrimaryButtonText = "Reset",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-            RequestedTheme = ActualTheme,
-            XamlRoot = XamlRoot
-        };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        ulong sid = _sessionId.Value;
-        _isBusy = true;
-        UpdateButtonStates();
-
+        ulong expectedSid = _sessionId.Value;
         try
         {
-            Dictionary<string, uint> reloaded;
+            ContentDialogResult confirmResult;
+            using (IDisposable? dialogScope = UiDialogGate.TryEnterContentDialog())
+            {
+                if (dialogScope is null)
+                {
+                    return;
+                }
+                var confirm = new ContentDialog
+                {
+                    Title = "Reset QMK Settings?",
+                    Content = "Reset all QMK Settings on this keyboard back to firmware defaults?",
+                    PrimaryButtonText = "Reset",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    RequestedTheme = ActualTheme,
+                    XamlRoot = XamlRoot
+                };
+                confirmResult = await confirm.ShowAsync();
+            }
+
+            if (confirmResult != ContentDialogResult.Primary || _isReadOnly || _sessionId != expectedSid)
+            {
+                return;
+            }
+
+            _isBusy = true;
+            UpdateButtonStates();
+
+            Dictionary<string, uint>? reloaded = null;
             await _sessionLock.WaitAsync();
             try
             {
-                reloaded = await Task.Run(() => VialCoreClient.ResetQmkSettings(sid));
+                if (_isReadOnly || _sessionId != expectedSid)
+                {
+                    return;
+                }
+                reloaded = await Task.Run(() => VialCoreClient.ResetQmkSettings(expectedSid));
             }
             finally
             {
                 _sessionLock.Release();
             }
 
-            if (_sessionId == sid && _snapshot is not null)
+            if (reloaded is not null && _sessionId == expectedSid && _snapshot is not null)
             {
                 _snapshot.QmkSettings = reloaded;
                 ReloadFromSnapshot(_snapshot);
@@ -352,6 +406,7 @@ public sealed partial class QmkSettingsControl : UserControl
         }
         catch (Exception ex)
         {
+            AppLog.LogError("QmkSettingsReset", ex);
             StatusMessage?.Invoke(this, $"Could not reset QMK Settings: {ex.Message}");
         }
         finally

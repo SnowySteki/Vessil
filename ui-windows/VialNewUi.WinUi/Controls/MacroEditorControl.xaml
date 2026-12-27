@@ -197,17 +197,21 @@
                                     VerticalAlignment="Center" />
                             </Border>
 
-                            <ToggleSwitch
-                                x:Name="RecordAppendToggle"
+                            <Border
                                 Grid.Column="2"
-                                MinWidth="0"
-                                Margin="0"
-                                Padding="0"
-                                OnContent="Append"
-                                OffContent="Replace"
-                                IsOn="True"
+                                Background="Transparent"
                                 VerticalAlignment="Center"
-                                ToolTipService.ToolTip="Append recorded steps to this macro, or replace its current steps." />
+                                ToolTipService.ToolTip="Append recorded steps to this macro, or replace its current steps.">
+                                <ToggleSwitch
+                                    x:Name="RecordAppendToggle"
+                                    MinWidth="0"
+                                    Margin="0"
+                                    Padding="0"
+                                    OnContent="Append"
+                                    OffContent="Replace"
+                                    IsOn="True"
+                                    VerticalAlignment="Center" />
+                            </Border>
 
                             <TextBlock
                                 Grid.Column="3"

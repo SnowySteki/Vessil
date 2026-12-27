@@ -5,10 +5,6 @@
     xmlns:controls="using:VialNewUi.WinUi.Controls"
     Title="Vessil">
 
-    <Window.SystemBackdrop>
-        <MicaBackdrop Kind="Base" />
-    </Window.SystemBackdrop>
-
     <Grid x:Name="RootGrid" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
@@ -47,6 +43,7 @@
                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <TextBlock
+                        x:Name="AppVersionBadgeText"
                         Text="v0.1.0 · Windows"
                         FontSize="10"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -93,29 +90,37 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Device group -->
-                <ComboBox
-                    x:Name="DeviceComboBox"
+                <Border
                     Grid.Column="0"
-                    Width="252"
-                    MinWidth="200"
-                    MaxWidth="296"
-                    Height="32"
+                    Background="Transparent"
                     VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard"
-                    SelectionChanged="DeviceComboBox_SelectionChanged"
-                    DropDownClosed="ToolbarComboBox_DropDownClosed" />
+                    ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard">
+                    <ComboBox
+                        x:Name="DeviceComboBox"
+                        Width="252"
+                        MinWidth="200"
+                        MaxWidth="296"
+                        Height="32"
+                        VerticalAlignment="Center"
+                        SelectionChanged="DeviceComboBox_SelectionChanged"
+                        DropDownClosed="ToolbarComboBox_DropDownClosed" />
+                </Border>
 
-                <Button
-                    x:Name="RefreshButton"
+                <Border
                     Grid.Column="1"
-                    Width="32"
-                    Height="32"
-                    Padding="0"
+                    Background="Transparent"
                     VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Refresh USB keyboards"
-                    Click="RefreshButton_Click">
-                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                </Button>
+                    ToolTipService.ToolTip="Refresh USB keyboards">
+                    <Button
+                        x:Name="RefreshButton"
+                        Width="32"
+                        Height="32"
+                        Padding="0"
+                        VerticalAlignment="Center"
+                        Click="RefreshButton_Click">
+                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                    </Button>
+                </Border>
 
                 <Border
                     Grid.Column="2"

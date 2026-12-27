@@ -33,11 +33,28 @@
         <!-- Lighting controls -->
         <Grid x:Name="EditorGrid" RowSpacing="12">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <!-- Read-Only Safety notice banner -->
+            <Border
+                x:Name="ReadOnlyNotice"
+                Grid.Row="0"
+                Padding="12,8"
+                CornerRadius="8"
+                Visibility="Collapsed"
+                Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
+                BorderThickness="1">
+                <TextBlock
+                    Text="Read-Only Safety is ON — turn it off in the toolbar to adjust or save lighting."
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+            </Border>
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="12" MaxWidth="680" HorizontalAlignment="Center">
                     <!-- VialRGB card -->
                     <Border
@@ -288,7 +305,7 @@
 
             <!-- Footer save bar -->
             <Border
-                Grid.Row="1"
+                Grid.Row="2"
                 Padding="12,10"
                 CornerRadius="8"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"

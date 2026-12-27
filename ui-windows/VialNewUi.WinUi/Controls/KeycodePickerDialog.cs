@@ -19,6 +19,12 @@ public static class KeycodePickerDialog
         bool allowClear = true,
         ElementTheme requestedTheme = ElementTheme.Default)
     {
+        using IDisposable? dialogScope = UiDialogGate.TryEnterContentDialog();
+        if (dialogScope is null)
+        {
+            return null;
+        }
+
         var searchBox = new TextBox
         {
             PlaceholderText = "Search keycodes..."
@@ -119,9 +125,13 @@ public static class KeycodePickerDialog
             SecondaryButtonText = allowClear ? "Clear (KC_NO)" : null,
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = chosen is not null,
             RequestedTheme = requestedTheme,
             XamlRoot = xamlRoot
         };
+
+        list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = chosen is not null;
+        rawInput.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = chosen is not null;
 
         ContentDialogResult result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Secondary && allowClear)

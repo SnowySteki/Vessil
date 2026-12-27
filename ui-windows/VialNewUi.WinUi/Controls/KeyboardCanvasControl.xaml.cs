@@ -39,9 +39,26 @@ public sealed partial class KeyboardCanvasControl : UserControl
     private bool _matrixMode;
 
     private readonly HashSet<(byte Row, byte Col)> _highlightedKeys = [];
-    private readonly Dictionary<(byte Row, byte Col), (Border Border, TextBlock Text)> _keyVisuals = [];
+    private readonly Dictionary<(byte Row, byte Col), List<KeyVisual>> _keyVisuals = [];
+    private readonly List<EncoderVisual> _encoderVisuals = [];
     private bool[][]? _pressedMatrix;
-    private HashSet<(byte Row, byte Col)> _testedKeys = [];
+    private IReadOnlySet<(byte Row, byte Col)>? _testedKeys;
+
+    // Cached theme styles so 20 Hz Matrix Tester ticks never perform repeated resource dictionary lookups.
+    private Style? _styleKeyDefault;
+    private Style? _styleKeyHover;
+    private Style? _styleKeySelected;
+    private Style? _styleKeyHighlight;
+    private Style? _styleKeyPressed;
+    private Style? _styleKeyTested;
+    private Style? _styleEncDefault;
+    private Style? _styleEncHover;
+    private Style? _styleEncSelected;
+    private Style? _styleTextPrimary;
+    private Style? _styleTextOnAccent;
+
+    private sealed record KeyVisual(Border Border, TextBlock Text, KeyGeometryDto Geometry, string SlotLabel);
+    private sealed record EncoderVisual(Border Border, TextBlock LabelText, KeyGeometryDto Geometry, string SlotLabel);
 
     public event EventHandler<SelectedKeyInfo>? KeySelected;
     public event EventHandler<(byte Row, byte Col)>? MatrixKeyClicked;
@@ -54,7 +71,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
             if (_useMacLabels != value)
             {
                 _useMacLabels = value;
-                RenderKeyboard();
+                RefreshLabels();
             }
         }
     }
@@ -62,6 +79,22 @@ public sealed partial class KeyboardCanvasControl : UserControl
     public KeyboardCanvasControl()
     {
         InitializeComponent();
+        CacheStyles();
+    }
+
+    private void CacheStyles()
+    {
+        _styleKeyDefault = ThemeStyles.Get("KeycapDefaultBorderStyle");
+        _styleKeyHover = ThemeStyles.Get("KeycapHoverBorderStyle");
+        _styleKeySelected = ThemeStyles.Get("KeycapSelectedBorderStyle");
+        _styleKeyHighlight = ThemeStyles.Get("KeycapHighlightBorderStyle");
+        _styleKeyPressed = ThemeStyles.Get("KeycapPressedBorderStyle");
+        _styleKeyTested = ThemeStyles.Get("KeycapTestedBorderStyle");
+        _styleEncDefault = ThemeStyles.Get("EncoderDefaultBorderStyle");
+        _styleEncHover = ThemeStyles.Get("EncoderHoverBorderStyle");
+        _styleEncSelected = ThemeStyles.Get("EncoderSelectedBorderStyle");
+        _styleTextPrimary = ThemeStyles.Get("PrimaryTextStyle");
+        _styleTextOnAccent = ThemeStyles.Get("OnAccentTextStyle");
     }
 
     /// <summary>
@@ -82,21 +115,38 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
     /// <summary>
     /// Refreshes the canvas from an updated snapshot, optionally keeping the currently selected key.
+    /// Updates keycap labels in place when the physical layout has not changed.
     /// </summary>
     public void UpdateSnapshot(KeyboardSnapshotDto snapshot, bool preserveSelection)
     {
+        bool sameCount = _snapshot is not null && _snapshot.Keys.Count == snapshot.Keys.Count;
         KeyGeometryDto? previousSelection = preserveSelection ? _selectedGeometry : null;
         _snapshot = snapshot;
         _selectedGeometry = previousSelection;
+
+        if (sameCount && _keyVisuals.Count > 0)
+        {
+            RefreshLabels();
+            return;
+        }
         RenderKeyboard();
     }
 
     /// <summary>
-    /// Switches the displayed layer without rebuilding unrelated state.
+    /// Switches the displayed layer in place without rebuilding visual controls.
     /// </summary>
     public void SetLayer(int activeLayer)
     {
+        if (_activeLayer == activeLayer)
+        {
+            return;
+        }
         _activeLayer = activeLayer;
+        if (_keyVisuals.Count > 0 || _encoderVisuals.Count > 0)
+        {
+            RefreshLabels();
+            return;
+        }
         RenderKeyboard();
     }
 
@@ -141,27 +191,68 @@ public sealed partial class KeyboardCanvasControl : UserControl
     }
 
     /// <summary>
-    /// Updates live pressed and previously tested switch states in Matrix Tester mode.
+    /// Updates live pressed and previously tested switch states in Matrix Tester mode without cloning sets.
     /// </summary>
     public void UpdateMatrixState(bool[][]? pressed, IReadOnlySet<(byte Row, byte Col)>? tested)
     {
         _pressedMatrix = pressed;
-        _testedKeys = tested is null ? [] : new HashSet<(byte Row, byte Col)>(tested);
+        _testedKeys = tested;
         ApplyKeyStates();
     }
 
     /// <summary>
-    /// Forces a redraw of keycap labels and colors.
+    /// Updates all existing keycap and encoder labels/tooltips in place (avoids full visual-tree rebuilds).
     /// </summary>
     public void RefreshLabels()
     {
-        RenderKeyboard();
+        if (_matrixMode)
+        {
+            return;
+        }
+        foreach (KeyValuePair<(byte Row, byte Col), List<KeyVisual>> kv in _keyVisuals)
+        {
+            KeycodeLabelDto kc = LookupKeycode(kv.Key.Row, kv.Key.Col);
+            string display = FormatDisplayLabel(kc);
+            double fontSize = display.Length >= 5 ? 12.0 : 14.0;
+            string tip = $"{kc.QmkId} (0x{kc.Code:X4}) — Row {kv.Key.Row}, Col {kv.Key.Col}";
+            foreach (KeyVisual vis in kv.Value)
+            {
+                if (vis.Text.Text != display)
+                {
+                    vis.Text.Text = display;
+                }
+                if (Math.Abs(vis.Text.FontSize - fontSize) > 0.1)
+                {
+                    vis.Text.FontSize = fontSize;
+                }
+                ToolTipService.SetToolTip(vis.Border, tip);
+            }
+        }
+
+        foreach (EncoderVisual enc in _encoderVisuals)
+        {
+            byte encIdx = enc.Geometry.EncoderIndex!.Value;
+            byte encDir = enc.Geometry.EncoderDir!.Value;
+            KeycodeLabelDto kc = LookupEncoderKeycode(encIdx, encDir);
+            string display = FormatDisplayLabel(kc);
+            if (string.IsNullOrEmpty(display))
+            {
+                display = "—";
+            }
+            if (enc.LabelText.Text != display)
+            {
+                enc.LabelText.Text = display;
+            }
+            enc.LabelText.FontSize = display.Length >= 5 ? 10 : 12;
+            ToolTipService.SetToolTip(enc.Border, $"{kc.QmkId} (0x{kc.Code:X4}) — {enc.SlotLabel}");
+        }
     }
 
     private void RenderKeyboard()
     {
         KeyCanvas.Children.Clear();
         _keyVisuals.Clear();
+        _encoderVisuals.Clear();
         _selectedElement = null;
         _hoveredElement = null;
 
@@ -237,53 +328,59 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
     private void ApplyKeyStates()
     {
-        foreach (KeyValuePair<(byte Row, byte Col), (Border Border, TextBlock Text)> item in _keyVisuals)
+        foreach (KeyValuePair<(byte Row, byte Col), List<KeyVisual>> item in _keyVisuals)
         {
             (byte row, byte col) = item.Key;
-            Border border = item.Value.Border;
-            TextBlock text = item.Value.Text;
+            bool highlighted = _highlightedKeys.Contains((row, col));
+            bool isPressed = _matrixMode
+                && _pressedMatrix is not null
+                && row < _pressedMatrix.Length
+                && col < _pressedMatrix[row].Length
+                && _pressedMatrix[row][col];
+            bool isTested = _matrixMode && _testedKeys is not null && _testedKeys.Contains((row, col));
 
-            if (_highlightedKeys.Contains((row, col)))
+            foreach (KeyVisual vis in item.Value)
             {
-                ApplyBorderStyle(border, "KeycapHighlightBorderStyle");
-                ApplyTextStyle(text, "PrimaryTextStyle");
-                continue;
-            }
+                Border border = vis.Border;
+                TextBlock text = vis.Text;
 
-            if (_matrixMode)
-            {
-                bool isPressed = _pressedMatrix is not null
-                    && row < _pressedMatrix.Length
-                    && col < _pressedMatrix[row].Length
-                    && _pressedMatrix[row][col];
-
-                if (isPressed)
+                if (highlighted)
                 {
-                    ApplyBorderStyle(border, "KeycapPressedBorderStyle");
-                    ApplyTextStyle(text, "OnAccentTextStyle");
+                    ApplyBorderStyle(border, _styleKeyHighlight);
+                    ApplyTextStyle(text, _styleTextPrimary);
+                    continue;
                 }
-                else if (_testedKeys.Contains((row, col)))
+
+                if (_matrixMode)
                 {
-                    ApplyBorderStyle(border, "KeycapTestedBorderStyle");
-                    ApplyTextStyle(text, "PrimaryTextStyle");
+                    if (isPressed)
+                    {
+                        ApplyBorderStyle(border, _styleKeyPressed);
+                        ApplyTextStyle(text, _styleTextOnAccent);
+                    }
+                    else if (isTested)
+                    {
+                        ApplyBorderStyle(border, _styleKeyTested);
+                        ApplyTextStyle(text, _styleTextPrimary);
+                    }
+                    else
+                    {
+                        ApplyBorderStyle(border, _hoveredElement == border ? _styleKeyHover : _styleKeyDefault);
+                        ApplyTextStyle(text, _styleTextPrimary);
+                    }
+                    continue;
+                }
+
+                if (_selectedElement == border)
+                {
+                    ApplyBorderStyle(border, _styleKeySelected);
+                    ApplyTextStyle(text, _styleTextPrimary);
                 }
                 else
                 {
-                    ApplyBorderStyle(border, _hoveredElement == border ? "KeycapHoverBorderStyle" : "KeycapDefaultBorderStyle");
-                    ApplyTextStyle(text, "PrimaryTextStyle");
+                    ApplyBorderStyle(border, _hoveredElement == border ? _styleKeyHover : _styleKeyDefault);
+                    ApplyTextStyle(text, _styleTextPrimary);
                 }
-                continue;
-            }
-
-            if (_selectedElement == border)
-            {
-                ApplyBorderStyle(border, "KeycapSelectedBorderStyle");
-                ApplyTextStyle(text, "PrimaryTextStyle");
-            }
-            else
-            {
-                ApplyBorderStyle(border, _hoveredElement == border ? "KeycapHoverBorderStyle" : "KeycapDefaultBorderStyle");
-                ApplyTextStyle(text, "PrimaryTextStyle");
             }
         }
     }
@@ -411,7 +508,12 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Child = textBlock
         };
 
-        _keyVisuals[(row, col)] = (border, textBlock);
+        if (!_keyVisuals.TryGetValue((row, col), out List<KeyVisual>? list))
+        {
+            list = [];
+            _keyVisuals[(row, col)] = list;
+        }
+        list.Add(new KeyVisual(border, textBlock, key, slotLabel));
 
         if (_matrixMode)
         {
@@ -421,7 +523,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
         else
         {
             ToolTipService.SetToolTip(border, $"{keycode.QmkId} (0x{keycode.Code:X4}) — {slotLabel}");
-            WireInteractiveKey(border, key, "Keycap", slotLabel, keycode);
+            WireInteractiveKey(border, key, "Keycap", slotLabel);
             if (_selectedGeometry is not null
                 && _selectedGeometry.Row == row
                 && _selectedGeometry.Col == col
@@ -470,26 +572,29 @@ public sealed partial class KeyboardCanvasControl : UserControl
         {
             keycodeDisplay = "—";
         }
-        stack.Children.Add(new TextBlock
+        var keycodeText = new TextBlock
         {
             Text = keycodeDisplay,
             FontSize = keycodeDisplay.Length >= 5 ? 10 : 12,
             FontWeight = FontWeights.SemiBold,
-            Style = ThemeStyles.Get("PrimaryTextStyle"),
+            Style = _styleTextPrimary,
             HorizontalAlignment = HorizontalAlignment.Center
-        });
+        };
+        stack.Children.Add(keycodeText);
 
         var border = new Border
         {
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(size / 2.0),
-            Style = ThemeStyles.Get("EncoderDefaultBorderStyle"),
+            Style = _styleEncDefault,
             Child = stack
         };
 
+        _encoderVisuals.Add(new EncoderVisual(border, keycodeText, key, slotLabel));
+
         ToolTipService.SetToolTip(border, $"{keycode.QmkId} (0x{keycode.Code:X4}) — {slotLabel}");
-        WireInteractiveKey(border, key, "Rotary Encoder", slotLabel, keycode);
+        WireInteractiveKey(border, key, "Rotary Encoder", slotLabel);
         ApplyRotation(border, key, key.X, key.Y);
 
         Canvas.SetLeft(border, left);
@@ -509,8 +614,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
         Border border,
         KeyGeometryDto key,
         string kind,
-        string slotLabel,
-        KeycodeLabelDto keycode)
+        string slotLabel)
     {
         border.PointerEntered += (_, _) =>
         {
@@ -519,7 +623,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
             {
                 ApplyBorderStyle(
                     border,
-                    kind == "Rotary Encoder" ? "EncoderHoverBorderStyle" : "KeycapHoverBorderStyle");
+                    kind == "Rotary Encoder" ? _styleEncHover : _styleKeyHover);
             }
         };
 
@@ -533,13 +637,13 @@ public sealed partial class KeyboardCanvasControl : UserControl
             {
                 if (IsKeyHighlighted(key))
                 {
-                    ApplyBorderStyle(border, "KeycapHighlightBorderStyle");
+                    ApplyBorderStyle(border, _styleKeyHighlight);
                 }
                 else
                 {
                     ApplyBorderStyle(
                         border,
-                        kind == "Rotary Encoder" ? "EncoderDefaultBorderStyle" : "KeycapDefaultBorderStyle");
+                        kind == "Rotary Encoder" ? _styleEncDefault : _styleKeyDefault);
                 }
             }
         };
@@ -551,7 +655,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
                 bool prevIsEncoder = _selectedGeometry?.EncoderIndex.HasValue == true;
                 if (prevIsEncoder)
                 {
-                    ApplyBorderStyle(_selectedElement, "EncoderDefaultBorderStyle");
+                    ApplyBorderStyle(_selectedElement, _styleEncDefault);
                 }
             }
 
@@ -563,12 +667,18 @@ public sealed partial class KeyboardCanvasControl : UserControl
             }
             ApplyKeyStates();
 
+            KeycodeLabelDto currentKeycode = key.EncoderIndex.HasValue && key.EncoderDir.HasValue
+                ? LookupEncoderKeycode(key.EncoderIndex.Value, key.EncoderDir.Value)
+                : (key.Row.HasValue && key.Col.HasValue
+                    ? LookupKeycode(key.Row.Value, key.Col.Value)
+                    : new KeycodeLabelDto { Code = 0, QmkId = "KC_NO", Label = string.Empty });
+
             KeySelected?.Invoke(this, new SelectedKeyInfo
             {
                 Geometry = key,
                 Kind = kind,
                 SlotLabel = slotLabel,
-                Keycode = keycode
+                Keycode = currentKeycode
             });
         };
     }
@@ -582,7 +692,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
     private void MarkEncoderSelected(Border border)
     {
         _selectedElement = border;
-        ApplyBorderStyle(border, "EncoderSelectedBorderStyle");
+        ApplyBorderStyle(border, _styleEncSelected);
     }
 
     private static void ApplyRotation(FrameworkElement element, KeyGeometryDto key, double originX, double originY)
@@ -601,29 +711,8 @@ public sealed partial class KeyboardCanvasControl : UserControl
         };
     }
 
-    private string FormatDisplayLabel(KeycodeLabelDto keycode)
-    {
-        if (string.IsNullOrEmpty(keycode.DisplayText))
-        {
-            return string.Empty;
-        }
-
-        if (!_useMacLabels)
-        {
-            return keycode.DisplayText;
-        }
-
-        return keycode.QmkId switch
-        {
-            "KC_LGUI" or "KC_RGUI" => "⌘ Cmd",
-            "KC_LALT" or "KC_RALT" => "⌥ Opt",
-            "KC_LCTL" or "KC_RCTL" => "⌃ Ctrl",
-            "KC_LSFT" or "KC_RSFT" => "⇧ Shift",
-            "KC_BSPC" => "⌫",
-            "KC_ENT" => "↩",
-            _ => keycode.DisplayText
-        };
-    }
+    private string FormatDisplayLabel(KeycodeLabelDto keycode) =>
+        keycode.GetDisplayLabel(_useMacLabels);
 
     private KeycodeLabelDto LookupKeycode(byte row, byte col)
     {
@@ -656,18 +745,16 @@ public sealed partial class KeyboardCanvasControl : UserControl
         return new KeycodeLabelDto { Code = 0, QmkId = "KC_NO", Label = string.Empty };
     }
 
-    private static void ApplyBorderStyle(Border border, string styleKey)
+    private static void ApplyBorderStyle(Border border, Style? next)
     {
-        Style? next = ThemeStyles.Get(styleKey);
         if (next is not null && !ReferenceEquals(border.Style, next))
         {
             border.Style = next;
         }
     }
 
-    private static void ApplyTextStyle(TextBlock text, string styleKey)
+    private static void ApplyTextStyle(TextBlock text, Style? next)
     {
-        Style? next = ThemeStyles.Get(styleKey);
         if (next is not null && !ReferenceEquals(text.Style, next))
         {
             text.Style = next;
