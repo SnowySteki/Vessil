@@ -9,13 +9,16 @@ using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Controls;
 using VialNewUi.WinUi.Native;
 using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Pickers;
 using WinRT.Interop;
 
 namespace VialNewUi.WinUi;
 
 /// <summary>
-/// Main Step 2B prototype window: tests WinUI 3 keyboard canvas rendering,
-/// Mica/Acrylic system backdrops, DPI scaling, and live Rust FFI calls.
+/// Main Step 3 window for Vial-NewUI: device auto-detect, Read-Only Safety toggle,
+/// live keymap editor with searchable palette + "Any" keycode dialog, security unlock,
+/// Matrix Tester, and atomic .vil backup/restore.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -23,19 +26,42 @@ public sealed partial class MainWindow : Window
 
     // Window sizes in device-independent pixels (DIPs), scaled by the monitor's DPI.
     private const int DefaultWidthDip = 1360;
-    private const int DefaultHeightDip = 860;
+    private const int DefaultHeightDip = 900;
     private const int MinWidthDip = 1120;
-    private const int MinHeightDip = 680;
+    private const int MinHeightDip = 720;
     private const uint MonitorDefaultToNearest = 2;
     private const int MdtEffectiveDpi = 0;
 
     private readonly Stopwatch _startupTimer;
     private readonly List<DeviceEntry> _deviceEntries = [];
     private readonly Dictionary<int, int> _selectedLayoutOptions = [];
+    private readonly SemaphoreSlim _sessionLock = new(1, 1);
+
+    private readonly DispatcherTimer _usbPollTimer;
+    private readonly DispatcherTimer _unlockPollTimer;
+    private readonly DispatcherTimer _matrixPollTimer;
+
+    private readonly HashSet<(byte Row, byte Col)> _testedMatrixKeys = [];
+    private readonly HashSet<(byte Row, byte Col)> _mockPressedKeys = [];
+    private HashSet<string> _lastUsbPaths = [];
+
+    private ulong? _sessionId;
+    private bool _isMockSession;
+    private bool _isLoading;
+    private bool _isUnlocking;
+    private bool _isUsbPolling;
+    private bool _isMatrixPolling;
+    private bool _isUnlockPollTick;
+    private byte _unlockMaxCounter = 1;
+    private string? _activeDevicePath;
 
     private KeyboardSnapshotDto? _currentSnapshot;
+    private SelectedKeyInfo? _selectedKeyInfo;
+    private List<KeycodeCategoryDto> _keycodeCatalog = [];
+    private string _activeCategoryId = "basic";
     private int _activeLayer;
     private bool _suppressDeviceChange;
+    private bool _suppressReadOnlyChange;
     private bool _initialized;
     private double _startupMs;
     private XamlRoot? _subscribedXamlRoot;
@@ -45,10 +71,20 @@ public sealed partial class MainWindow : Window
         _startupTimer = startupTimer;
         InitializeComponent();
 
-        // Enable native Windows 11 extended title bar and open sized for the cursor's monitor.
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         ConfigureInitialWindowBounds();
+
+        MatrixCanvas.SetMatrixMode(true);
+
+        _usbPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _usbPollTimer.Tick += UsbPollTimer_Tick;
+
+        _unlockPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _unlockPollTimer.Tick += UnlockPollTimer_Tick;
+
+        _matrixPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        _matrixPollTimer.Tick += MatrixPollTimer_Tick;
 
         RootGrid.Loaded += RootGrid_Loaded;
         Closed += MainWindow_Closed;
@@ -87,15 +123,33 @@ public sealed partial class MainWindow : Window
         }
 
         await RefreshDevicesAsync(autoSelectHardware: true);
+        _usbPollTimer.Start();
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        _usbPollTimer.Stop();
+        _unlockPollTimer.Stop();
+        _matrixPollTimer.Stop();
+        _usbPollTimer.Tick -= UsbPollTimer_Tick;
+        _unlockPollTimer.Tick -= UnlockPollTimer_Tick;
+        _matrixPollTimer.Tick -= MatrixPollTimer_Tick;
+
         RootGrid.Loaded -= RootGrid_Loaded;
         if (_subscribedXamlRoot is not null)
         {
             _subscribedXamlRoot.Changed -= XamlRoot_Changed;
             _subscribedXamlRoot = null;
+        }
+
+        _sessionId = null;
+        try
+        {
+            VialCoreClient.CloseAllSessions();
+        }
+        catch
+        {
+            // Ignore shutdown cleanup errors.
         }
     }
 
@@ -103,6 +157,1302 @@ public sealed partial class MainWindow : Window
     {
         UpdateMinimumWindowSize();
         UpdatePerfHud();
+    }
+
+    private bool IsReadOnlyActive => ReadOnlyToggle.IsOn;
+
+    private void UpdateSafetyUi()
+    {
+        bool readOnly = IsReadOnlyActive;
+        bool hasSession = _sessionId.HasValue && _currentSnapshot is not null;
+
+        bool canLockOrUnlock = hasSession && !readOnly;
+        LockActionButton.IsEnabled = canLockOrUnlock;
+        MatrixUnlockButton.IsEnabled = canLockOrUnlock;
+
+        string lockTip = !hasSession
+            ? "Connect or select a keyboard first."
+            : (readOnly
+                ? "Turn off Read-Only Safety to unlock or lock this keyboard."
+                : (_currentSnapshot!.Unlocked ? "Re-lock the keyboard." : "Start the Vial security unlock sequence."));
+        ToolTipService.SetToolTip(LockActionTooltipWrapper, lockTip);
+        ToolTipService.SetToolTip(MatrixUnlockTooltipWrapper, lockTip);
+
+        SaveVilButton.IsEnabled = hasSession;
+        LoadVilButton.IsEnabled = hasSession && !readOnly;
+        ToolTipService.SetToolTip(
+            LoadVilTooltipWrapper,
+            !hasSession
+                ? "Connect or select a keyboard first."
+                : (readOnly
+                    ? "Turn off Read-Only Safety to restore a .vil backup."
+                    : "Load a .vil backup file and apply changed keys."));
+
+        AnyKeyButton.IsEnabled = hasSession;
+        UpdateLockBadge();
+    }
+
+    private void UpdateLockBadge()
+    {
+        if (_currentSnapshot is null)
+        {
+            LockActionButton.Content = "—";
+            MatrixLockedBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_currentSnapshot.Unlocked)
+        {
+            LockActionButton.Content = "Unlocked · Lock";
+            MatrixLockedBanner.Visibility = Visibility.Collapsed;
+        }
+        else if (_isUnlocking || _currentSnapshot.UnlockInProgress)
+        {
+            LockActionButton.Content = "Unlocking…";
+            MatrixLockedBanner.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            LockActionButton.Content = "Locked · Unlock";
+            MatrixLockedBanner.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ReadOnlyToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_initialized || _suppressReadOnlyChange)
+        {
+            return;
+        }
+
+        UpdateSafetyUi();
+        StatusText.Text = IsReadOnlyActive
+            ? "Read-Only Safety is ON — edits, unlocks, and .vil restores are blocked."
+            : (_isMockSession
+                ? "Editing enabled on Virtual Test Keyboard."
+                : "Editing enabled on connected keyboard. Clicks on keycodes write immediately.");
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshDevicesAsync(autoSelectHardware: false);
+    }
+
+    private async Task RefreshDevicesAsync(bool autoSelectHardware)
+    {
+        SetLoading(true, "Scanning USB keyboards...");
+        HideError();
+
+        List<DeviceInfoDto> usbDevices;
+        try
+        {
+            usbDevices = await Task.Run(VialCoreClient.ListDevices);
+        }
+        catch (Exception ex)
+        {
+            usbDevices = [];
+            StatusText.Text = $"USB scan error: {ex.Message}";
+        }
+
+        _lastUsbPaths = usbDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
+        RebuildDeviceCombo(usbDevices, autoSelectHardware ? null : _activeDevicePath, autoSelectHardware);
+        await LoadSelectedDeviceAsync();
+    }
+
+    private void RebuildDeviceCombo(
+        List<DeviceInfoDto> usbDevices,
+        string? preservePath,
+        bool autoSelectFirstVial)
+    {
+        _suppressDeviceChange = true;
+        _deviceEntries.Clear();
+        DeviceComboBox.Items.Clear();
+
+        foreach (DeviceInfoDto dev in usbDevices)
+        {
+            _deviceEntries.Add(new DeviceEntry(dev.DisplayName, dev.Path));
+            DeviceComboBox.Items.Add(dev.DisplayName);
+        }
+
+        _deviceEntries.Add(new DeviceEntry("Virtual Test Keyboard (Mock)", MockOptionTag));
+        DeviceComboBox.Items.Add("Virtual Test Keyboard (Mock)");
+
+        int targetIndex = _deviceEntries.Count - 1;
+        if (!string.IsNullOrEmpty(preservePath))
+        {
+            int match = _deviceEntries.FindIndex(d => d.Path == preservePath);
+            if (match >= 0)
+            {
+                targetIndex = match;
+            }
+        }
+        else if (autoSelectFirstVial && usbDevices.Count > 0)
+        {
+            int firstVial = usbDevices.FindIndex(d => d.IsVial && !d.IsBootloader);
+            if (firstVial >= 0)
+            {
+                targetIndex = firstVial;
+            }
+        }
+
+        DeviceComboBox.SelectedIndex = targetIndex;
+        _suppressDeviceChange = false;
+    }
+
+    private async void UsbPollTimer_Tick(object? sender, object e)
+    {
+        if (!_initialized || _isLoading || _isUnlocking || _isUsbPolling || _isMatrixPolling)
+        {
+            return;
+        }
+
+        _isUsbPolling = true;
+        try
+        {
+            List<DeviceInfoDto> usbDevices = await Task.Run(VialCoreClient.ListDevices);
+            HashSet<string> currentPaths = usbDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
+            if (currentPaths.SetEquals(_lastUsbPaths))
+            {
+                return;
+            }
+
+            bool hadNewDevice = currentPaths.Any(p => !_lastUsbPaths.Contains(p));
+            bool activeRemoved = !_isMockSession
+                && !string.IsNullOrEmpty(_activeDevicePath)
+                && !currentPaths.Contains(_activeDevicePath);
+
+            _lastUsbPaths = currentPaths;
+
+            if (activeRemoved)
+            {
+                StopUnlockPolling(clearHighlights: true);
+                StopMatrixPolling();
+                RebuildDeviceCombo(usbDevices, MockOptionTag, autoSelectFirstVial: false);
+                await LoadSelectedDeviceAsync();
+                StatusText.Text = "Keyboard disconnected — switched to Virtual Test Keyboard.";
+                return;
+            }
+
+            RebuildDeviceCombo(usbDevices, _activeDevicePath, autoSelectFirstVial: false);
+            if (hadNewDevice && _isMockSession)
+            {
+                StatusText.Text = "New keyboard detected — select it from the Keyboard menu.";
+            }
+        }
+        catch
+        {
+            // Ignore transient background scan errors.
+        }
+        finally
+        {
+            _isUsbPolling = false;
+        }
+    }
+
+    private async void DeviceComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressDeviceChange || !_initialized)
+        {
+            return;
+        }
+        await LoadSelectedDeviceAsync();
+    }
+
+    private async Task LoadSelectedDeviceAsync()
+    {
+        int idx = DeviceComboBox.SelectedIndex;
+        if (idx < 0 || idx >= _deviceEntries.Count)
+        {
+            return;
+        }
+
+        StopUnlockPolling(clearHighlights: true);
+        StopMatrixPolling();
+
+        DeviceEntry entry = _deviceEntries[idx];
+        bool isMock = entry.Path == MockOptionTag;
+
+        SetLoading(true, isMock ? "Loading virtual keyboard..." : $"Opening {entry.Label}...");
+        HideError();
+
+        ulong? oldSessionId = _sessionId;
+        _sessionId = null;
+
+        try
+        {
+            await _sessionLock.WaitAsync();
+            SessionOpenResultDto opened;
+            try
+            {
+                if (oldSessionId.HasValue)
+                {
+                    await Task.Run(() => VialCoreClient.CloseSession(oldSessionId.Value));
+                }
+
+                opened = isMock
+                    ? await Task.Run(VialCoreClient.OpenMock)
+                    : await Task.Run(() => VialCoreClient.OpenDevice(entry.Path));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            _sessionId = opened.SessionId;
+            _isMockSession = isMock;
+            _activeDevicePath = entry.Path;
+            _currentSnapshot = opened.Snapshot;
+            _activeLayer = 0;
+            _selectedKeyInfo = null;
+            _testedMatrixKeys.Clear();
+            _mockPressedKeys.Clear();
+
+            // Safety default: Editing ON for Virtual Test Keyboard; Read-Only ON for real keyboards.
+            _suppressReadOnlyChange = true;
+            ReadOnlyToggle.IsOn = !isMock;
+            _suppressReadOnlyChange = false;
+
+            InitLayoutOptionValues(opened.Snapshot);
+            BuildLayerButtons(opened.Snapshot.Layers);
+            BuildLayoutOptionsUi(opened.Snapshot);
+
+            _keycodeCatalog = await Task.Run(() => VialCoreClient.GetKeycodeCatalog(opened.Snapshot.Layers));
+            if (_keycodeCatalog.Count > 0 && !_keycodeCatalog.Any(c => c.Id == _activeCategoryId))
+            {
+                _activeCategoryId = _keycodeCatalog[0].Id;
+            }
+            BuildCategoryButtons();
+            RefreshPaletteItems();
+
+            KeyboardMetaText.Text =
+                $"{opened.Snapshot.Name} · {opened.Snapshot.Rows}×{opened.Snapshot.Cols} · VIA v{opened.Snapshot.ViaProtocol} / Vial v{opened.Snapshot.VialProtocol}";
+            SelectedKeyTitle.Text = "Click any key or rotary encoder above to select it.";
+            SelectedKeySubtitle.Text = string.Empty;
+
+            KeyboardCanvas.SetKeyboard(opened.Snapshot, _activeLayer, _selectedLayoutOptions);
+            MatrixCanvas.SetKeyboard(opened.Snapshot, 0, _selectedLayoutOptions);
+            MatrixCanvas.UpdateMatrixState(null, _testedMatrixKeys);
+            MatrixMockHintText.Visibility = isMock ? Visibility.Visible : Visibility.Collapsed;
+            UpdateMatrixTestedCounter();
+
+            UpdateSafetyUi();
+            SyncMatrixPollingState();
+
+            StatusText.Text = isMock
+                ? "Loaded virtual keyboard (safe offline mode — editing enabled)."
+                : $"Loaded {opened.Snapshot.Name} with Read-Only Safety ON.";
+        }
+        catch (Exception ex)
+        {
+            _currentSnapshot = null;
+            _selectedKeyInfo = null;
+            KeyboardCanvas.SetKeyboard(null, 0, []);
+            MatrixCanvas.SetKeyboard(null, 0, []);
+            UpdateSafetyUi();
+            ShowError($"Could not open keyboard: {ex.Message}");
+            StatusText.Text = "Failed to open selected keyboard.";
+        }
+        finally
+        {
+            SetLoading(false, string.Empty);
+            UpdatePerfHud();
+        }
+    }
+
+    private void InitLayoutOptionValues(KeyboardSnapshotDto snapshot)
+    {
+        _selectedLayoutOptions.Clear();
+        uint packed = snapshot.LayoutOptionsValue ?? 0;
+
+        // Vial packs layout options right-to-left (least-significant bits hold the last option).
+        int bitOffset = 0;
+        for (int i = snapshot.LayoutOptions.Count - 1; i >= 0; i--)
+        {
+            LayoutOptionDto opt = snapshot.LayoutOptions[i];
+            int choiceCount = Math.Max(2, opt.Choices.Count);
+            int bits = (int)Math.Ceiling(Math.Log2(choiceCount));
+            uint mask = (1u << bits) - 1u;
+            int selectedChoice = (int)((packed >> bitOffset) & mask);
+            if (selectedChoice >= choiceCount)
+            {
+                selectedChoice = 0;
+            }
+
+            _selectedLayoutOptions[opt.Index] = selectedChoice;
+            bitOffset += bits;
+        }
+    }
+
+    private uint PackLayoutOptionsValue(KeyboardSnapshotDto snapshot)
+    {
+        uint packed = 0;
+        int bitOffset = 0;
+        for (int i = snapshot.LayoutOptions.Count - 1; i >= 0; i--)
+        {
+            LayoutOptionDto opt = snapshot.LayoutOptions[i];
+            int choiceCount = Math.Max(2, opt.Choices.Count);
+            int bits = (int)Math.Ceiling(Math.Log2(choiceCount));
+            uint mask = (1u << bits) - 1u;
+            uint selected = (uint)Math.Max(0, _selectedLayoutOptions.GetValueOrDefault(opt.Index, 0)) & mask;
+            packed |= selected << bitOffset;
+            bitOffset += bits;
+        }
+        return packed;
+    }
+
+    private void BuildLayerButtons(int layerCount)
+    {
+        LayerButtonsPanel.Children.Clear();
+        for (int layer = 0; layer < layerCount; layer++)
+        {
+            int capturedLayer = layer;
+            var button = new ToggleButton
+            {
+                Content = layer.ToString(),
+                IsChecked = layer == _activeLayer,
+                MinWidth = 36,
+                Padding = new Thickness(8, 4, 8, 4)
+            };
+            ToolTipService.SetToolTip(button, $"Show Layer {layer}");
+            button.Click += (_, _) => SelectLayer(capturedLayer);
+            LayerButtonsPanel.Children.Add(button);
+        }
+    }
+
+    private void SelectLayer(int layer)
+    {
+        _activeLayer = layer;
+        for (int i = 0; i < LayerButtonsPanel.Children.Count; i++)
+        {
+            if (LayerButtonsPanel.Children[i] is ToggleButton tb)
+            {
+                tb.IsChecked = i == layer;
+            }
+        }
+        KeyboardCanvas.SetLayer(layer);
+    }
+
+    private void BuildLayoutOptionsUi(KeyboardSnapshotDto snapshot)
+    {
+        LayoutOptionsPanel.Children.Clear();
+        if (snapshot.LayoutOptions.Count == 0)
+        {
+            LayoutOptionsCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LayoutOptionsCard.Visibility = Visibility.Visible;
+        foreach (LayoutOptionDto opt in snapshot.LayoutOptions)
+        {
+            int optIndex = opt.Index;
+            int currentValue = _selectedLayoutOptions.GetValueOrDefault(optIndex, 0);
+
+            if (opt.Choices.Count <= 2)
+            {
+                var toggle = new ToggleSwitch
+                {
+                    Header = opt.Name,
+                    IsOn = currentValue == 1,
+                    OnContent = opt.Choices.Count > 1 ? opt.Choices[1] : "On",
+                    OffContent = opt.Choices.Count > 0 ? opt.Choices[0] : "Off",
+                    MinWidth = 120
+                };
+                toggle.Toggled += async (_, _) =>
+                {
+                    _selectedLayoutOptions[optIndex] = toggle.IsOn ? 1 : 0;
+                    KeyboardCanvas.SetLayoutOptions(_selectedLayoutOptions);
+                    MatrixCanvas.SetLayoutOptions(_selectedLayoutOptions);
+                    await PersistLayoutOptionsIfEditableAsync();
+                };
+                LayoutOptionsPanel.Children.Add(toggle);
+            }
+            else
+            {
+                var stack = new StackPanel { Spacing = 4 };
+                stack.Children.Add(new TextBlock
+                {
+                    Text = opt.Name,
+                    FontSize = 10,
+                    Foreground = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? b) && b is Brush brush
+                        ? brush
+                        : new SolidColorBrush(Microsoft.UI.Colors.Gray)
+                });
+                var combo = new ComboBox { MinWidth = 140 };
+                foreach (string choice in opt.Choices)
+                {
+                    combo.Items.Add(choice);
+                }
+                combo.SelectedIndex = Math.Clamp(currentValue, 0, Math.Max(0, opt.Choices.Count - 1));
+                combo.SelectionChanged += async (_, _) =>
+                {
+                    if (combo.SelectedIndex >= 0)
+                    {
+                        _selectedLayoutOptions[optIndex] = combo.SelectedIndex;
+                        KeyboardCanvas.SetLayoutOptions(_selectedLayoutOptions);
+                        MatrixCanvas.SetLayoutOptions(_selectedLayoutOptions);
+                        await PersistLayoutOptionsIfEditableAsync();
+                    }
+                };
+                stack.Children.Add(combo);
+                LayoutOptionsPanel.Children.Add(stack);
+            }
+        }
+    }
+
+    private async Task PersistLayoutOptionsIfEditableAsync()
+    {
+        if (!_sessionId.HasValue || _currentSnapshot is null)
+        {
+            return;
+        }
+        if (IsReadOnlyActive)
+        {
+            StatusText.Text = "Layout preview updated locally (Read-Only Safety is ON — not sent to keyboard).";
+            return;
+        }
+
+        ulong sid = _sessionId.Value;
+        uint packed = PackLayoutOptionsValue(_currentSnapshot);
+
+        try
+        {
+            await _sessionLock.WaitAsync();
+            try
+            {
+                await Task.Run(() => VialCoreClient.SetLayoutOptions(sid, packed));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (_sessionId == sid && _currentSnapshot is not null)
+            {
+                _currentSnapshot.LayoutOptionsValue = packed;
+                StatusText.Text = $"Saved layout options (0x{packed:X}).";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not save layout options: {ex.Message}";
+        }
+    }
+
+    private void BuildCategoryButtons()
+    {
+        CategoryButtonsPanel.Children.Clear();
+        foreach (KeycodeCategoryDto cat in _keycodeCatalog)
+        {
+            string catId = cat.Id;
+            var btn = new ToggleButton
+            {
+                Content = cat.Name,
+                IsChecked = catId == _activeCategoryId,
+                Padding = new Thickness(10, 4, 10, 4),
+                Tag = catId
+            };
+            btn.Click += (_, _) =>
+            {
+                _activeCategoryId = catId;
+                foreach (UIElement child in CategoryButtonsPanel.Children)
+                {
+                    if (child is ToggleButton tb)
+                    {
+                        tb.IsChecked = (tb.Tag as string) == catId;
+                    }
+                }
+                RefreshPaletteItems();
+            };
+            CategoryButtonsPanel.Children.Add(btn);
+        }
+    }
+
+    private void RefreshPaletteItems()
+    {
+        bool useMac = OsLabelsToggle.IsOn;
+        string query = (PaletteSearchBox.Text ?? string.Empty).Trim();
+
+        IEnumerable<KeycodeEntryDto> source;
+        if (!string.IsNullOrEmpty(query))
+        {
+            source = _keycodeCatalog
+                .SelectMany(c => c.Keycodes)
+                .Where(k => MatchesQuery(k, query, useMac));
+        }
+        else
+        {
+            source = _keycodeCatalog
+                .FirstOrDefault(c => c.Id == _activeCategoryId)?.Keycodes ?? [];
+        }
+
+        List<PaletteKeyItem> items = source
+            .Select(k =>
+            {
+                string display = k.GetDisplayLabel(useMac);
+                return new PaletteKeyItem(
+                    display,
+                    k.QmkId,
+                    $"{k.QmkId} (0x{k.Code:X4})",
+                    k.Code);
+            })
+            .ToList();
+
+        PaletteGrid.ItemsSource = items;
+    }
+
+    private static bool MatchesQuery(KeycodeEntryDto entry, string query, bool useMac)
+    {
+        string display = entry.GetDisplayLabel(useMac);
+        return entry.QmkId.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || display.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || entry.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || entry.Aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void OsLabelsToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_initialized)
+        {
+            return;
+        }
+        KeyboardCanvas.UseMacLabels = OsLabelsToggle.IsOn;
+        RefreshPaletteItems();
+    }
+
+    private void PaletteSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_initialized)
+        {
+            return;
+        }
+        RefreshPaletteItems();
+    }
+
+    private async void PaletteGrid_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not PaletteKeyItem item)
+        {
+            return;
+        }
+        await ApplyKeycodeToSelectedSlotAsync(item.Code, item.QmkId);
+    }
+
+    private async Task ApplyKeycodeToSelectedSlotAsync(ushort keycode, string displayHint)
+    {
+        if (!_sessionId.HasValue || _currentSnapshot is null)
+        {
+            StatusText.Text = "No keyboard session is open.";
+            return;
+        }
+        if (_selectedKeyInfo is null)
+        {
+            StatusText.Text = "Select a key or rotary encoder on the keyboard first.";
+            return;
+        }
+        if (IsReadOnlyActive)
+        {
+            StatusText.Text = "Read-Only Safety is ON — turn it off in the toolbar to edit.";
+            return;
+        }
+
+        ulong sid = _sessionId.Value;
+        KeyGeometryDto geom = _selectedKeyInfo.Geometry;
+        byte layer = (byte)_activeLayer;
+
+        try
+        {
+            KeycodeLabelDto updatedLabel;
+            await _sessionLock.WaitAsync();
+            try
+            {
+                if (geom.EncoderIndex.HasValue && geom.EncoderDir.HasValue)
+                {
+                    byte encIdx = geom.EncoderIndex.Value;
+                    byte encDir = geom.EncoderDir.Value;
+                    EncoderBindingDto enc = await Task.Run(() =>
+                        VialCoreClient.SetEncoder(sid, layer, encIdx, encDir, keycode));
+                    updatedLabel = encDir == 0 ? enc.CounterClockwise : enc.Clockwise;
+                    if (_sessionId == sid && _currentSnapshot is not null && layer < _currentSnapshot.Encoders.Count)
+                    {
+                        int pos = _currentSnapshot.Encoders[layer].FindIndex(x => x.EncoderIndex == encIdx);
+                        if (pos >= 0)
+                        {
+                            _currentSnapshot.Encoders[layer][pos] = enc;
+                        }
+                    }
+                }
+                else if (geom.Row.HasValue && geom.Col.HasValue)
+                {
+                    byte row = geom.Row.Value;
+                    byte col = geom.Col.Value;
+                    updatedLabel = await Task.Run(() =>
+                        VialCoreClient.SetKeycode(sid, layer, row, col, keycode));
+                    if (_sessionId == sid && _currentSnapshot is not null)
+                    {
+                        _currentSnapshot.Keymap[layer][row][col] = updatedLabel;
+                    }
+                }
+                else
+                {
+                    StatusText.Text = "Selected slot cannot be edited.";
+                    return;
+                }
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (_sessionId != sid || _currentSnapshot is null)
+            {
+                return;
+            }
+
+            _selectedKeyInfo = new SelectedKeyInfo
+            {
+                Geometry = geom,
+                Kind = _selectedKeyInfo.Kind,
+                SlotLabel = _selectedKeyInfo.SlotLabel,
+                Keycode = updatedLabel
+            };
+            UpdateSelectedKeyBanner(_selectedKeyInfo);
+            KeyboardCanvas.UpdateSnapshot(_currentSnapshot, preserveSelection: true);
+            StatusText.Text = $"Set {_selectedKeyInfo.SlotLabel} (Layer {layer}) to {updatedLabel.QmkId}.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not assign {displayHint}: {ex.Message}";
+        }
+    }
+
+    private async void AnyKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionId.HasValue || _currentSnapshot is null)
+        {
+            return;
+        }
+        if (_selectedKeyInfo is null)
+        {
+            StatusText.Text = "Select a key or rotary encoder on the keyboard first.";
+            return;
+        }
+        if (IsReadOnlyActive)
+        {
+            StatusText.Text = "Read-Only Safety is ON — turn it off in the toolbar to edit.";
+            return;
+        }
+
+        var input = new TextBox
+        {
+            PlaceholderText = "Examples: KC_A, LCTL(KC_C), LT(1, KC_SPC), 0x0004",
+            Text = _selectedKeyInfo.Keycode.QmkId
+        };
+        var preview = new TextBlock
+        {
+            Text = $"Preview: {_selectedKeyInfo.Keycode.QmkId} (0x{_selectedKeyInfo.Keycode.Code:X4})",
+            FontSize = 12,
+            Foreground = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? b) && b is Brush brush
+                ? brush
+                : new SolidColorBrush(Microsoft.UI.Colors.Gray)
+        };
+
+        KeycodeLabelDto? parsedResult = _selectedKeyInfo.Keycode;
+        input.TextChanged += (_, _) =>
+        {
+            try
+            {
+                parsedResult = VialCoreClient.ParseKeycode(input.Text);
+                preview.Text = $"Preview: {parsedResult.QmkId} (0x{parsedResult.Code:X4})";
+            }
+            catch (Exception ex)
+            {
+                parsedResult = null;
+                preview.Text = ex.Message;
+            }
+        };
+
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Enter any QMK/Vial keycode for {_selectedKeyInfo.SlotLabel} (Layer {_activeLayer}):",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(input);
+        panel.Children.Add(preview);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Assign Raw QMK Keycode",
+            Content = panel,
+            PrimaryButtonText = "Apply",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot
+        };
+
+        ContentDialogResult result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary && parsedResult is not null)
+        {
+            await ApplyKeycodeToSelectedSlotAsync(parsedResult.Code, parsedResult.QmkId);
+        }
+    }
+
+    private void KeyboardCanvas_KeySelected(object? sender, SelectedKeyInfo e)
+    {
+        _selectedKeyInfo = e;
+        UpdateSelectedKeyBanner(e);
+        UpdatePerfHud();
+    }
+
+    private void UpdateSelectedKeyBanner(SelectedKeyInfo e)
+    {
+        string display = string.IsNullOrEmpty(e.Keycode.DisplayText)
+            ? e.Keycode.QmkId
+            : e.Keycode.DisplayText;
+        SelectedKeyTitle.Text = $"{e.Kind}: {display}";
+        SelectedKeySubtitle.Text = $"{e.Keycode.QmkId} (0x{e.Keycode.Code:X4}) · {e.SlotLabel} · Layer {_activeLayer}";
+    }
+
+    private async void LockActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionId.HasValue || _currentSnapshot is null)
+        {
+            return;
+        }
+        if (IsReadOnlyActive)
+        {
+            StatusText.Text = "Turn off Read-Only Safety to unlock or lock this keyboard.";
+            return;
+        }
+
+        ulong sid = _sessionId.Value;
+
+        if (_currentSnapshot.Unlocked)
+        {
+            StopUnlockPolling(clearHighlights: true);
+            StopMatrixPolling();
+            try
+            {
+                await _sessionLock.WaitAsync();
+                try
+                {
+                    await Task.Run(() => VialCoreClient.Lock(sid));
+                }
+                finally
+                {
+                    _sessionLock.Release();
+                }
+
+                if (_sessionId == sid && _currentSnapshot is not null)
+                {
+                    _currentSnapshot.Unlocked = false;
+                    _currentSnapshot.UnlockInProgress = false;
+                    UpdateSafetyUi();
+                    StatusText.Text = "Keyboard locked.";
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Could not lock keyboard: {ex.Message}";
+            }
+            return;
+        }
+
+        // Start unlock sequence and highlight unlock_keys directly on both canvases.
+        try
+        {
+            UnlockPollResultDto poll;
+            await _sessionLock.WaitAsync();
+            try
+            {
+                poll = await Task.Run(() => VialCoreClient.UnlockStart(sid));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (_sessionId != sid || _currentSnapshot is null)
+            {
+                return;
+            }
+
+            if (poll.Unlocked)
+            {
+                _currentSnapshot.Unlocked = true;
+                _currentSnapshot.UnlockInProgress = false;
+                UpdateSafetyUi();
+                SyncMatrixPollingState();
+                StatusText.Text = "Keyboard unlocked.";
+                return;
+            }
+
+            _isUnlocking = true;
+            _unlockMaxCounter = Math.Max((byte)1, poll.Counter);
+            _currentSnapshot.UnlockInProgress = true;
+            ShowUnlockHighlights();
+            UnlockBanner.Visibility = Visibility.Visible;
+            UnlockBannerTitle.Text = _isMockSession
+                ? "Unlocking virtual keyboard..."
+                : "Hold the highlighted unlock keys on your keyboard...";
+            UnlockProgressBar.Value = 0;
+            UnlockCountdownText.Text = $"{poll.Counter} left";
+            UpdateSafetyUi();
+            _unlockPollTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not start unlock: {ex.Message}";
+        }
+    }
+
+    private void ShowUnlockHighlights()
+    {
+        if (_currentSnapshot is null)
+        {
+            return;
+        }
+        List<(byte Row, byte Col)> coords = _currentSnapshot.UnlockKeys
+            .Where(pair => pair.Count >= 2)
+            .Select(pair => (pair[0], pair[1]))
+            .ToList();
+        KeyboardCanvas.SetHighlightedKeys(coords);
+        MatrixCanvas.SetHighlightedKeys(coords);
+    }
+
+    private void CancelUnlockButton_Click(object sender, RoutedEventArgs e)
+    {
+        StopUnlockPolling(clearHighlights: true);
+        UpdateSafetyUi();
+        StatusText.Text = "Stopped waiting for unlock.";
+    }
+
+    private void StopUnlockPolling(bool clearHighlights)
+    {
+        _unlockPollTimer.Stop();
+        _isUnlocking = false;
+        UnlockBanner.Visibility = Visibility.Collapsed;
+        if (_currentSnapshot is not null && !_currentSnapshot.Unlocked)
+        {
+            _currentSnapshot.UnlockInProgress = false;
+        }
+        if (clearHighlights)
+        {
+            KeyboardCanvas.SetHighlightedKeys(null);
+            MatrixCanvas.SetHighlightedKeys(null);
+        }
+    }
+
+    private async void UnlockPollTimer_Tick(object? sender, object e)
+    {
+        if (!_isUnlocking || _isUnlockPollTick || !_sessionId.HasValue)
+        {
+            return;
+        }
+
+        _isUnlockPollTick = true;
+        ulong sid = _sessionId.Value;
+
+        try
+        {
+            UnlockPollResultDto poll;
+            await _sessionLock.WaitAsync();
+            try
+            {
+                poll = await Task.Run(() => VialCoreClient.UnlockPoll(sid));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (_sessionId != sid || _currentSnapshot is null || !_isUnlocking)
+            {
+                return;
+            }
+
+            if (poll.Counter > _unlockMaxCounter)
+            {
+                _unlockMaxCounter = poll.Counter;
+            }
+
+            double pct = Math.Clamp(
+                (_unlockMaxCounter - poll.Counter) * 100.0 / Math.Max(1, (int)_unlockMaxCounter),
+                0.0,
+                100.0);
+            UnlockProgressBar.Value = poll.Unlocked ? 100.0 : pct;
+            UnlockCountdownText.Text = poll.Unlocked ? "Done" : $"{poll.Counter} left";
+
+            if (poll.Unlocked)
+            {
+                _currentSnapshot.Unlocked = true;
+                _currentSnapshot.UnlockInProgress = false;
+                StopUnlockPolling(clearHighlights: true);
+                UpdateSafetyUi();
+                SyncMatrixPollingState();
+                StatusText.Text = "Keyboard unlocked.";
+            }
+        }
+        catch (Exception ex)
+        {
+            StopUnlockPolling(clearHighlights: true);
+            UpdateSafetyUi();
+            StatusText.Text = $"Unlock polling failed: {ex.Message}";
+        }
+        finally
+        {
+            _isUnlockPollTick = false;
+        }
+    }
+
+    private void SyncMatrixPollingState()
+    {
+        bool shouldPoll = MainTabs.SelectedItem == TabMatrixTester
+            && _sessionId.HasValue
+            && _currentSnapshot?.Unlocked == true;
+
+        if (shouldPoll)
+        {
+            if (!_matrixPollTimer.IsEnabled)
+            {
+                _matrixPollTimer.Start();
+            }
+        }
+        else
+        {
+            StopMatrixPolling();
+        }
+    }
+
+    private void StopMatrixPolling()
+    {
+        _matrixPollTimer.Stop();
+    }
+
+    private async void MatrixPollTimer_Tick(object? sender, object e)
+    {
+        if (_isMatrixPolling || !_sessionId.HasValue || _currentSnapshot?.Unlocked != true)
+        {
+            return;
+        }
+        if (MainTabs.SelectedItem != TabMatrixTester)
+        {
+            StopMatrixPolling();
+            return;
+        }
+
+        _isMatrixPolling = true;
+        ulong sid = _sessionId.Value;
+
+        try
+        {
+            bool[][] matrix;
+            await _sessionLock.WaitAsync();
+            try
+            {
+                matrix = await Task.Run(() => VialCoreClient.PollMatrix(sid));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (_sessionId != sid || _currentSnapshot is null)
+            {
+                return;
+            }
+
+            for (byte r = 0; r < matrix.Length; r++)
+            {
+                for (byte c = 0; c < matrix[r].Length; c++)
+                {
+                    if (matrix[r][c])
+                    {
+                        _testedMatrixKeys.Add((r, c));
+                    }
+                }
+            }
+
+            MatrixCanvas.UpdateMatrixState(matrix, _testedMatrixKeys);
+            UpdateMatrixTestedCounter();
+        }
+        catch (Exception ex)
+        {
+            StopMatrixPolling();
+            StatusText.Text = $"Matrix tester stopped: {ex.Message}";
+        }
+        finally
+        {
+            _isMatrixPolling = false;
+        }
+    }
+
+    private async void MatrixCanvas_MatrixKeyClicked(object? sender, (byte Row, byte Col) coord)
+    {
+        if (!_isMockSession || !_sessionId.HasValue || _currentSnapshot?.Unlocked != true)
+        {
+            return;
+        }
+
+        ulong sid = _sessionId.Value;
+        bool nextPressed = !_mockPressedKeys.Contains(coord);
+
+        try
+        {
+            await _sessionLock.WaitAsync();
+            try
+            {
+                await Task.Run(() => VialCoreClient.MockSetMatrixKey(sid, coord.Row, coord.Col, nextPressed));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (nextPressed)
+            {
+                _mockPressedKeys.Add(coord);
+                _testedMatrixKeys.Add(coord);
+            }
+            else
+            {
+                _mockPressedKeys.Remove(coord);
+            }
+            StatusText.Text = $"Virtual key ({coord.Row}, {coord.Col}) {(nextPressed ? "pressed" : "released")}.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not simulate key press: {ex.Message}";
+        }
+    }
+
+    private async void MatrixResetButton_Click(object sender, RoutedEventArgs e)
+    {
+        _testedMatrixKeys.Clear();
+        _mockPressedKeys.Clear();
+        if (_isMockSession && _sessionId.HasValue && _currentSnapshot?.Unlocked == true)
+        {
+            ulong sid = _sessionId.Value;
+            try
+            {
+                await _sessionLock.WaitAsync();
+                try
+                {
+                    for (byte r = 0; r < _currentSnapshot.Rows; r++)
+                    {
+                        for (byte c = 0; c < _currentSnapshot.Cols; c++)
+                        {
+                            byte row = r;
+                            byte col = c;
+                            await Task.Run(() => VialCoreClient.MockSetMatrixKey(sid, row, col, false));
+                        }
+                    }
+                }
+                finally
+                {
+                    _sessionLock.Release();
+                }
+            }
+            catch
+            {
+                // Ignore mock reset errors.
+            }
+        }
+        MatrixCanvas.UpdateMatrixState(null, _testedMatrixKeys);
+        UpdateMatrixTestedCounter();
+    }
+
+    private void UpdateMatrixTestedCounter()
+    {
+        int totalPhysical = _currentSnapshot?.Keys.Count(k => !k.IsDecal && k.Row.HasValue && k.Col.HasValue && !k.EncoderIndex.HasValue) ?? 0;
+        MatrixTestedCounterText.Text = $"Tested: {_testedMatrixKeys.Count} / {totalPhysical} keys";
+    }
+
+    private async void SaveVilButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionId.HasValue || _currentSnapshot is null)
+        {
+            return;
+        }
+
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = $"{SanitizeFileName(_currentSnapshot.Name)}.vil"
+        };
+        picker.FileTypeChoices.Add("Vial Backup", [".vil"]);
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+        StorageFile? file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        ulong sid = _sessionId.Value;
+        try
+        {
+            await _sessionLock.WaitAsync();
+            try
+            {
+                await Task.Run(() => VialCoreClient.SaveVil(sid, file.Path));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+            StatusText.Text = $"Saved backup to {file.Name}.";
+        }
+        catch (Exception ex)
+        {
+            ShowError($"Could not save .vil backup: {ex.Message}");
+            StatusText.Text = "Failed to save .vil backup.";
+        }
+    }
+
+    private async void LoadVilButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionId.HasValue || _currentSnapshot is null)
+        {
+            return;
+        }
+        if (IsReadOnlyActive)
+        {
+            StatusText.Text = "Read-Only Safety is ON — turn it off to restore a .vil backup.";
+            return;
+        }
+
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+        };
+        picker.FileTypeFilter.Add(".vil");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+        StorageFile? file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        if (!_isMockSession)
+        {
+            var confirm = new ContentDialog
+            {
+                Title = "Restore .vil Backup?",
+                Content = $"This will write any changed keys, encoders, and layout options from '{file.Name}' directly to {_currentSnapshot.Name}.",
+                PrimaryButtonText = "Restore",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+        }
+
+        ulong sid = _sessionId.Value;
+        try
+        {
+            LoadVilResultDto result;
+            await _sessionLock.WaitAsync();
+            try
+            {
+                result = await Task.Run(() => VialCoreClient.LoadVil(sid, file.Path, ignoreUid: false));
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+
+            if (_sessionId != sid)
+            {
+                return;
+            }
+
+            _currentSnapshot = result.Snapshot;
+            InitLayoutOptionValues(result.Snapshot);
+            BuildLayoutOptionsUi(result.Snapshot);
+            KeyboardCanvas.SetKeyboard(result.Snapshot, _activeLayer, _selectedLayoutOptions);
+            MatrixCanvas.SetKeyboard(result.Snapshot, 0, _selectedLayoutOptions);
+
+            RestoreSummaryDto s = result.Summary;
+            StatusText.Text = $"Restored {s.KeysUpdated} keys, {s.EncodersUpdated} encoders" +
+                (s.LayoutOptionsUpdated ? ", layout options" : string.Empty) +
+                (s.SkippedOutOfBounds > 0 ? $" ({s.SkippedOutOfBounds} out-of-bounds skipped)." : ".");
+        }
+        catch (Exception ex)
+        {
+            ShowError($"Could not load .vil backup: {ex.Message}");
+            StatusText.Text = "Failed to restore .vil backup.";
+        }
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new string(name.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim();
+        return string.IsNullOrEmpty(cleaned) ? "keyboard" : cleaned;
+    }
+
+    private void BackdropComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_initialized)
+        {
+            return;
+        }
+
+        switch (BackdropComboBox.SelectedIndex)
+        {
+            case 0:
+                SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
+                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                break;
+            case 1:
+                SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
+                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                break;
+            case 2:
+                SystemBackdrop = new DesktopAcrylicBackdrop();
+                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                break;
+            default:
+                SystemBackdrop = null;
+                RootGrid.Background = Application.Current.Resources.TryGetValue(
+                    "ApplicationPageBackgroundThemeBrush",
+                    out object? bg) && bg is Brush brush
+                    ? brush
+                    : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                break;
+        }
+
+        UpdatePerfHud();
+    }
+
+    private void MainTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (!_initialized || sender.SelectedItem is null)
+        {
+            return;
+        }
+
+        bool isKeymap = sender.SelectedItem == TabKeymap;
+        bool isMatrix = sender.SelectedItem == TabMatrixTester;
+
+        KeymapView.Visibility = isKeymap ? Visibility.Visible : Visibility.Collapsed;
+        MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderView.Visibility = (!isKeymap && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!isKeymap && !isMatrix)
+        {
+            PlaceholderTitle.Text = sender.SelectedItem.Text;
+            PlaceholderDescription.Text =
+                $"{sender.SelectedItem.Text} is planned for Step 4 (v2 full parity).";
+        }
+
+        SyncMatrixPollingState();
     }
 
     private void ConfigureInitialWindowBounds()
@@ -191,319 +1541,9 @@ public sealed partial class MainWindow : Window
         PerfHudText.Text = $"Startup: {_startupMs:F0} ms | RAM: {ramMb:F0} MB | Scale: {scalePercent:F0}%";
     }
 
-    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
-    {
-        await RefreshDevicesAsync(autoSelectHardware: false);
-    }
-
-    private async Task RefreshDevicesAsync(bool autoSelectHardware)
-    {
-        SetLoading(true, "Scanning USB keyboards...");
-        HideError();
-
-        List<DeviceInfoDto> usbDevices;
-        try
-        {
-            usbDevices = await Task.Run(VialCoreClient.ListDevices);
-        }
-        catch (Exception ex)
-        {
-            usbDevices = [];
-            StatusText.Text = $"USB scan error: {ex.Message}";
-        }
-
-        _suppressDeviceChange = true;
-        _deviceEntries.Clear();
-        DeviceComboBox.Items.Clear();
-
-        foreach (DeviceInfoDto dev in usbDevices)
-        {
-            _deviceEntries.Add(new DeviceEntry(dev.DisplayName, dev.Path));
-            DeviceComboBox.Items.Add(dev.DisplayName);
-        }
-
-        _deviceEntries.Add(new DeviceEntry("Virtual Test Keyboard (Mock)", MockOptionTag));
-        DeviceComboBox.Items.Add("Virtual Test Keyboard (Mock)");
-
-        int targetIndex = 0;
-        if (!autoSelectHardware || usbDevices.Count == 0)
-        {
-            // Fall back to the virtual keyboard if no physical keyboard is connected.
-            targetIndex = _deviceEntries.Count - 1;
-        }
-        else
-        {
-            int firstVial = usbDevices.FindIndex(d => d.IsVial && !d.IsBootloader);
-            targetIndex = firstVial >= 0 ? firstVial : _deviceEntries.Count - 1;
-        }
-
-        DeviceComboBox.SelectedIndex = targetIndex;
-        _suppressDeviceChange = false;
-
-        await LoadSelectedDeviceAsync();
-    }
-
-    private async void DeviceComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressDeviceChange || !_initialized)
-        {
-            return;
-        }
-        await LoadSelectedDeviceAsync();
-    }
-
-    private async Task LoadSelectedDeviceAsync()
-    {
-        int idx = DeviceComboBox.SelectedIndex;
-        if (idx < 0 || idx >= _deviceEntries.Count)
-        {
-            return;
-        }
-
-        DeviceEntry entry = _deviceEntries[idx];
-        bool isMock = entry.Path == MockOptionTag;
-
-        SetLoading(true, isMock ? "Loading virtual keyboard..." : $"Reading {entry.Label} (read-only)...");
-        HideError();
-
-        try
-        {
-            KeyboardSnapshotDto snapshot = isMock
-                ? await Task.Run(VialCoreClient.InspectMock)
-                : await Task.Run(() => VialCoreClient.InspectDeviceByPath(entry.Path));
-
-            _currentSnapshot = snapshot;
-            _activeLayer = 0;
-            InitLayoutOptionValues(snapshot);
-            BuildLayerButtons(snapshot.Layers);
-            BuildLayoutOptionsUi(snapshot);
-            UpdateLockBadge(snapshot);
-
-            KeyboardMetaText.Text =
-                $"{snapshot.Name} · {snapshot.Rows}×{snapshot.Cols} · VIA v{snapshot.ViaProtocol} / Vial v{snapshot.VialProtocol} · {snapshot.DefinitionBytes} B";
-            SelectedKeyTitle.Text = "Click any key or rotary encoder above to inspect it.";
-            SelectedKeySubtitle.Text = string.Empty;
-
-            KeyboardCanvas.SetKeyboard(snapshot, _activeLayer, _selectedLayoutOptions);
-            StatusText.Text = isMock
-                ? "Loaded virtual keyboard (safe offline demo)."
-                : $"Loaded {snapshot.Name} in read-only mode (no changes written).";
-        }
-        catch (Exception ex)
-        {
-            _currentSnapshot = null;
-            KeyboardCanvas.SetKeyboard(null, 0, []);
-            ShowError($"Could not read keyboard: {ex.Message}");
-            StatusText.Text = "Failed to read selected keyboard.";
-        }
-        finally
-        {
-            SetLoading(false, string.Empty);
-            UpdatePerfHud();
-        }
-    }
-
-    private void InitLayoutOptionValues(KeyboardSnapshotDto snapshot)
-    {
-        _selectedLayoutOptions.Clear();
-        uint packed = snapshot.LayoutOptionsValue ?? 0;
-
-        // Vial packs layout options right-to-left (least-significant bits hold the last option).
-        int bitOffset = 0;
-        for (int i = snapshot.LayoutOptions.Count - 1; i >= 0; i--)
-        {
-            LayoutOptionDto opt = snapshot.LayoutOptions[i];
-            int choiceCount = Math.Max(2, opt.Choices.Count);
-            int bits = (int)Math.Ceiling(Math.Log2(choiceCount));
-            uint mask = (1u << bits) - 1u;
-            int selectedChoice = (int)((packed >> bitOffset) & mask);
-            if (selectedChoice >= choiceCount)
-            {
-                selectedChoice = 0;
-            }
-
-            _selectedLayoutOptions[opt.Index] = selectedChoice;
-            bitOffset += bits;
-        }
-    }
-
-    private void BuildLayerButtons(int layerCount)
-    {
-        LayerButtonsPanel.Children.Clear();
-        for (int layer = 0; layer < layerCount; layer++)
-        {
-            int capturedLayer = layer;
-            var button = new ToggleButton
-            {
-                Content = layer.ToString(),
-                IsChecked = layer == _activeLayer,
-                MinWidth = 36,
-                Padding = new Thickness(8, 4, 8, 4)
-            };
-            ToolTipService.SetToolTip(button, $"Show Layer {layer}");
-            button.Click += (_, _) => SelectLayer(capturedLayer);
-            LayerButtonsPanel.Children.Add(button);
-        }
-    }
-
-    private void SelectLayer(int layer)
-    {
-        _activeLayer = layer;
-        for (int i = 0; i < LayerButtonsPanel.Children.Count; i++)
-        {
-            if (LayerButtonsPanel.Children[i] is ToggleButton tb)
-            {
-                tb.IsChecked = i == layer;
-            }
-        }
-        KeyboardCanvas.SetLayer(layer);
-    }
-
-    private void BuildLayoutOptionsUi(KeyboardSnapshotDto snapshot)
-    {
-        LayoutOptionsPanel.Children.Clear();
-        if (snapshot.LayoutOptions.Count == 0)
-        {
-            LayoutOptionsCard.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        LayoutOptionsCard.Visibility = Visibility.Visible;
-        foreach (LayoutOptionDto opt in snapshot.LayoutOptions)
-        {
-            int optIndex = opt.Index;
-            int currentValue = _selectedLayoutOptions.GetValueOrDefault(optIndex, 0);
-
-            if (opt.Choices.Count <= 2)
-            {
-                // Binary layout options use ToggleSwitch per design rules.
-                var toggle = new ToggleSwitch
-                {
-                    Header = opt.Name,
-                    IsOn = currentValue == 1,
-                    OnContent = opt.Choices.Count > 1 ? opt.Choices[1] : "On",
-                    OffContent = opt.Choices.Count > 0 ? opt.Choices[0] : "Off",
-                    MinWidth = 120
-                };
-                toggle.Toggled += (_, _) =>
-                {
-                    _selectedLayoutOptions[optIndex] = toggle.IsOn ? 1 : 0;
-                    KeyboardCanvas.SetLayoutOptions(_selectedLayoutOptions);
-                };
-                LayoutOptionsPanel.Children.Add(toggle);
-            }
-            else
-            {
-                var stack = new StackPanel { Spacing = 4 };
-                stack.Children.Add(new TextBlock
-                {
-                    Text = opt.Name,
-                    FontSize = 10,
-                    Foreground = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? b) && b is Brush brush
-                        ? brush
-                        : new SolidColorBrush(Microsoft.UI.Colors.Gray)
-                });
-                var combo = new ComboBox { MinWidth = 140 };
-                foreach (string choice in opt.Choices)
-                {
-                    combo.Items.Add(choice);
-                }
-                combo.SelectedIndex = Math.Clamp(currentValue, 0, Math.Max(0, opt.Choices.Count - 1));
-                combo.SelectionChanged += (_, _) =>
-                {
-                    if (combo.SelectedIndex >= 0)
-                    {
-                        _selectedLayoutOptions[optIndex] = combo.SelectedIndex;
-                        KeyboardCanvas.SetLayoutOptions(_selectedLayoutOptions);
-                    }
-                };
-                stack.Children.Add(combo);
-                LayoutOptionsPanel.Children.Add(stack);
-            }
-        }
-    }
-
-    private void UpdateLockBadge(KeyboardSnapshotDto snapshot)
-    {
-        if (snapshot.Unlocked)
-        {
-            LockBadgeText.Text = "Unlocked";
-        }
-        else if (snapshot.UnlockInProgress)
-        {
-            LockBadgeText.Text = "Unlocking…";
-        }
-        else
-        {
-            LockBadgeText.Text = "Locked (Safe)";
-        }
-    }
-
-    private void KeyboardCanvas_KeySelected(object? sender, SelectedKeyInfo e)
-    {
-        string display = string.IsNullOrEmpty(e.Keycode.DisplayText)
-            ? e.Keycode.QmkId
-            : e.Keycode.DisplayText;
-        SelectedKeyTitle.Text = $"{e.Kind}: {display}";
-        SelectedKeySubtitle.Text = $"{e.Keycode.QmkId} (0x{e.Keycode.Code:X4}) · {e.SlotLabel} · Layer {_activeLayer}";
-        UpdatePerfHud();
-    }
-
-    private void BackdropComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_initialized)
-        {
-            return;
-        }
-
-        switch (BackdropComboBox.SelectedIndex)
-        {
-            case 0:
-                SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
-                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                break;
-            case 1:
-                SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
-                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                break;
-            case 2:
-                SystemBackdrop = new DesktopAcrylicBackdrop();
-                RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                break;
-            default:
-                SystemBackdrop = null;
-                RootGrid.Background = Application.Current.Resources.TryGetValue(
-                    "ApplicationPageBackgroundThemeBrush",
-                    out object? bg) && bg is Brush brush
-                    ? brush
-                    : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                break;
-        }
-
-        UpdatePerfHud();
-    }
-
-    private void MainTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (!_initialized || sender.SelectedItem is null)
-        {
-            return;
-        }
-
-        bool isKeymap = sender.SelectedItem == TabKeymap;
-        KeymapView.Visibility = isKeymap ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderView.Visibility = isKeymap ? Visibility.Collapsed : Visibility.Visible;
-
-        if (!isKeymap)
-        {
-            PlaceholderTitle.Text = sender.SelectedItem.Text;
-            PlaceholderDescription.Text =
-                $"{sender.SelectedItem.Text} is planned for the next step (v1/v2) after this Step 2B keyboard canvas and blur prototype is checked.";
-        }
-    }
-
     private void SetLoading(bool isLoading, string message)
     {
+        _isLoading = isLoading;
         LoadingOverlay.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
         LoadingText.Text = message;
         RefreshButton.IsEnabled = !isLoading;
@@ -523,6 +1563,7 @@ public sealed partial class MainWindow : Window
     }
 
     private sealed record DeviceEntry(string Label, string Path);
+    public sealed record PaletteKeyItem(string DisplayLabel, string QmkId, string Tooltip, ushort Code);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint

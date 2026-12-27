@@ -1,7 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using VialNewUi.WinUi.Native;
 
@@ -35,8 +34,29 @@ public sealed partial class KeyboardCanvasControl : UserControl
     private Dictionary<int, int> _selectedOptions = [];
     private Border? _selectedElement;
     private KeyGeometryDto? _selectedGeometry;
+    private bool _useMacLabels;
+    private bool _matrixMode;
+
+    private readonly HashSet<(byte Row, byte Col)> _highlightedKeys = [];
+    private readonly Dictionary<(byte Row, byte Col), (Border Border, TextBlock Text)> _keyVisuals = [];
+    private bool[][]? _pressedMatrix;
+    private HashSet<(byte Row, byte Col)> _testedKeys = [];
 
     public event EventHandler<SelectedKeyInfo>? KeySelected;
+    public event EventHandler<(byte Row, byte Col)>? MatrixKeyClicked;
+
+    public bool UseMacLabels
+    {
+        get => _useMacLabels;
+        set
+        {
+            if (_useMacLabels != value)
+            {
+                _useMacLabels = value;
+                RenderKeyboard();
+            }
+        }
+    }
 
     public KeyboardCanvasControl()
     {
@@ -61,6 +81,17 @@ public sealed partial class KeyboardCanvasControl : UserControl
     }
 
     /// <summary>
+    /// Refreshes the canvas from an updated snapshot, optionally keeping the currently selected key.
+    /// </summary>
+    public void UpdateSnapshot(KeyboardSnapshotDto snapshot, bool preserveSelection)
+    {
+        KeyGeometryDto? previousSelection = preserveSelection ? _selectedGeometry : null;
+        _snapshot = snapshot;
+        _selectedGeometry = previousSelection;
+        RenderKeyboard();
+    }
+
+    /// <summary>
     /// Switches the displayed layer without rebuilding unrelated state.
     /// </summary>
     public void SetLayer(int activeLayer)
@@ -78,9 +109,59 @@ public sealed partial class KeyboardCanvasControl : UserControl
         RenderKeyboard();
     }
 
+    /// <summary>
+    /// Enables or disables Matrix Tester rendering mode.
+    /// </summary>
+    public void SetMatrixMode(bool enabled)
+    {
+        if (_matrixMode == enabled)
+        {
+            return;
+        }
+        _matrixMode = enabled;
+        _selectedGeometry = null;
+        _selectedElement = null;
+        RenderKeyboard();
+    }
+
+    /// <summary>
+    /// Highlights specific matrix coordinates (used to show physical unlock keys during unlock).
+    /// </summary>
+    public void SetHighlightedKeys(IReadOnlyCollection<(byte Row, byte Col)>? keys)
+    {
+        _highlightedKeys.Clear();
+        if (keys is not null)
+        {
+            foreach ((byte Row, byte Col) pair in keys)
+            {
+                _highlightedKeys.Add(pair);
+            }
+        }
+        ApplyKeyStates();
+    }
+
+    /// <summary>
+    /// Updates live pressed and previously tested switch states in Matrix Tester mode.
+    /// </summary>
+    public void UpdateMatrixState(bool[][]? pressed, IReadOnlySet<(byte Row, byte Col)>? tested)
+    {
+        _pressedMatrix = pressed;
+        _testedKeys = tested is null ? [] : new HashSet<(byte Row, byte Col)>(tested);
+        ApplyKeyStates();
+    }
+
+    /// <summary>
+    /// Forces a redraw of keycap labels and colors.
+    /// </summary>
+    public void RefreshLabels()
+    {
+        RenderKeyboard();
+    }
+
     private void RenderKeyboard()
     {
         KeyCanvas.Children.Clear();
+        _keyVisuals.Clear();
         _selectedElement = null;
 
         if (_snapshot is null || _snapshot.Keys.Count == 0)
@@ -139,11 +220,81 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
             if (key.EncoderIndex.HasValue && key.EncoderDir.HasValue)
             {
-                AddEncoderElement(key, offsetX, offsetY);
+                if (!_matrixMode)
+                {
+                    AddEncoderElement(key, offsetX, offsetY);
+                }
             }
             else if (key.Row.HasValue && key.Col.HasValue)
             {
                 AddKeyElement(key, offsetX, offsetY);
+            }
+        }
+
+        ApplyKeyStates();
+    }
+
+    private void ApplyKeyStates()
+    {
+        foreach (KeyValuePair<(byte Row, byte Col), (Border Border, TextBlock Text)> item in _keyVisuals)
+        {
+            (byte row, byte col) = item.Key;
+            Border border = item.Value.Border;
+            TextBlock text = item.Value.Text;
+
+            if (_highlightedKeys.Contains((row, col)))
+            {
+                border.Background = GetBrush("SystemFillColorCautionBackgroundBrush");
+                border.BorderBrush = GetBrush("SystemFillColorCautionBrush");
+                border.BorderThickness = new Thickness(2);
+                text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                continue;
+            }
+
+            if (_matrixMode)
+            {
+                bool isPressed = _pressedMatrix is not null
+                    && row < _pressedMatrix.Length
+                    && col < _pressedMatrix[row].Length
+                    && _pressedMatrix[row][col];
+
+                if (isPressed)
+                {
+                    border.Background = GetBrush("AccentFillColorDefaultBrush");
+                    border.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
+                    border.BorderThickness = new Thickness(2);
+                    text.Foreground = GetBrush("TextOnAccentFillColorPrimaryBrush");
+                }
+                else if (_testedKeys.Contains((row, col)))
+                {
+                    border.Background = GetBrush("SystemFillColorSuccessBackgroundBrush");
+                    border.BorderBrush = GetBrush("SystemFillColorSuccessBrush");
+                    border.BorderThickness = new Thickness(2);
+                    text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                }
+                else
+                {
+                    border.Background = GetBrush("ControlFillColorDefaultBrush");
+                    border.BorderBrush = GetBrush("ControlStrokeColorDefaultBrush");
+                    border.BorderThickness = new Thickness(1);
+                    text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+                }
+                continue;
+            }
+
+            if (_selectedElement == border)
+            {
+                border.Background = GetBrush("ControlFillColorTertiaryBrush");
+                border.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
+                border.BorderThickness = new Thickness(2);
+                text.Foreground = GetBrush("TextFillColorPrimaryBrush");
+            }
+            else
+            {
+                border.Background = GetBrush("ControlFillColorDefaultBrush");
+                border.BorderBrush = GetBrush("ControlStrokeColorDefaultBrush");
+                border.BorderThickness = new Thickness(1);
+                text.Foreground = GetBrush("TextFillColorPrimaryBrush");
             }
         }
     }
@@ -211,8 +362,10 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
     private void AddKeyElement(KeyGeometryDto key, double offsetX, double offsetY)
     {
-        KeycodeLabelDto keycode = LookupKeycode(key.Row!.Value, key.Col!.Value);
-        string slotLabel = $"Row {key.Row.Value}, Col {key.Col.Value}";
+        byte row = key.Row!.Value;
+        byte col = key.Col!.Value;
+        KeycodeLabelDto keycode = LookupKeycode(row, col);
+        string slotLabel = $"Row {row}, Col {col}";
 
         double width = Math.Max(24, key.Width * UnitPx - KeyGapPx);
         double height = Math.Max(24, key.Height * UnitPx - KeyGapPx);
@@ -244,8 +397,23 @@ public sealed partial class KeyboardCanvasControl : UserControl
             KeyCanvas.Children.Add(secondary);
         }
 
-        string label = string.IsNullOrEmpty(keycode.DisplayText) ? string.Empty : keycode.DisplayText;
-        double fontSize = label.Length >= 5 ? 12.0 : 14.0;
+        string label = _matrixMode
+            ? $"{row},{col}"
+            : FormatDisplayLabel(keycode);
+        double fontSize = _matrixMode ? 12.0 : (label.Length >= 5 ? 12.0 : 14.0);
+
+        var textBlock = new TextBlock
+        {
+            Text = label,
+            FontSize = fontSize,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = GetBrush("TextFillColorPrimaryBrush"),
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4)
+        };
 
         var border = new Border
         {
@@ -255,32 +423,34 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Background = GetBrush("ControlFillColorDefaultBrush"),
             BorderBrush = GetBrush("ControlStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
-            Child = new TextBlock
-            {
-                Text = label,
-                FontSize = fontSize,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = GetBrush("TextFillColorPrimaryBrush"),
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(4)
-            }
+            Child = textBlock
         };
 
-        ToolTipService.SetToolTip(border, $"{keycode.QmkId} (0x{keycode.Code:X4}) — {slotLabel}");
-        WireInteractiveKey(border, key, "Keycap", slotLabel, keycode);
-        ApplyRotation(border, key, key.X, key.Y);
+        _keyVisuals[(row, col)] = (border, textBlock);
 
+        if (_matrixMode)
+        {
+            ToolTipService.SetToolTip(border, $"Matrix {slotLabel}");
+            border.PointerPressed += (_, _) => MatrixKeyClicked?.Invoke(this, (row, col));
+        }
+        else
+        {
+            ToolTipService.SetToolTip(border, $"{keycode.QmkId} (0x{keycode.Code:X4}) — {slotLabel}");
+            WireInteractiveKey(border, key, "Keycap", slotLabel, keycode);
+            if (_selectedGeometry is not null
+                && _selectedGeometry.Row == row
+                && _selectedGeometry.Col == col
+                && !_selectedGeometry.EncoderIndex.HasValue)
+            {
+                _selectedGeometry = key;
+                _selectedElement = border;
+            }
+        }
+
+        ApplyRotation(border, key, key.X, key.Y);
         Canvas.SetLeft(border, left);
         Canvas.SetTop(border, top);
         KeyCanvas.Children.Add(border);
-
-        if (_selectedGeometry == key)
-        {
-            MarkSelected(border);
-        }
     }
 
     private void AddEncoderElement(KeyGeometryDto key, double offsetX, double offsetY)
@@ -288,8 +458,9 @@ public sealed partial class KeyboardCanvasControl : UserControl
         byte encIdx = key.EncoderIndex!.Value;
         byte encDir = key.EncoderDir!.Value;
         KeycodeLabelDto keycode = LookupEncoderKeycode(encIdx, encDir);
-        string directionText = encDir == 0 ? "CW ↻" : "CCW ↺";
-        string slotLabel = $"Encoder {encIdx} ({(encDir == 0 ? "Clockwise" : "Counter-Clockwise")})";
+        // Verified against vial-qmk (quantum/vial.c): dir 0 = CCW, dir 1 = CW.
+        string directionText = encDir == 0 ? "CCW ↺" : "CW ↻";
+        string slotLabel = $"Encoder {encIdx} ({(encDir == 0 ? "Counter-Clockwise" : "Clockwise")})";
 
         double size = Math.Max(40, Math.Min(key.Width, key.Height) * UnitPx - KeyGapPx);
         double left = key.X * UnitPx + offsetX + KeyGapPx / 2.0;
@@ -309,7 +480,11 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Foreground = GetBrush("TextFillColorSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center
         });
-        string keycodeDisplay = string.IsNullOrEmpty(keycode.DisplayText) ? "—" : keycode.DisplayText;
+        string keycodeDisplay = FormatDisplayLabel(keycode);
+        if (string.IsNullOrEmpty(keycodeDisplay))
+        {
+            keycodeDisplay = "—";
+        }
         stack.Children.Add(new TextBlock
         {
             Text = keycodeDisplay,
@@ -338,9 +513,12 @@ public sealed partial class KeyboardCanvasControl : UserControl
         Canvas.SetTop(border, top);
         KeyCanvas.Children.Add(border);
 
-        if (_selectedGeometry == key)
+        if (_selectedGeometry is not null
+            && _selectedGeometry.EncoderIndex == encIdx
+            && _selectedGeometry.EncoderDir == encDir)
         {
-            MarkSelected(border);
+            _selectedGeometry = key;
+            MarkEncoderSelected(border);
         }
     }
 
@@ -353,7 +531,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
     {
         border.PointerEntered += (_, _) =>
         {
-            if (_selectedElement != border)
+            if (_selectedElement != border && !IsKeyHighlighted(key))
             {
                 border.Background = GetBrush("ControlFillColorSecondaryBrush");
             }
@@ -363,9 +541,16 @@ public sealed partial class KeyboardCanvasControl : UserControl
         {
             if (_selectedElement != border)
             {
-                border.Background = kind == "Rotary Encoder"
-                    ? GetBrush("CardBackgroundFillColorDefaultBrush")
-                    : GetBrush("ControlFillColorDefaultBrush");
+                if (IsKeyHighlighted(key))
+                {
+                    border.Background = GetBrush("SystemFillColorCautionBackgroundBrush");
+                }
+                else
+                {
+                    border.Background = kind == "Rotary Encoder"
+                        ? GetBrush("CardBackgroundFillColorDefaultBrush")
+                        : GetBrush("ControlFillColorDefaultBrush");
+                }
             }
         };
 
@@ -374,17 +559,21 @@ public sealed partial class KeyboardCanvasControl : UserControl
             if (_selectedElement is not null && _selectedElement != border)
             {
                 bool prevIsEncoder = _selectedGeometry?.EncoderIndex.HasValue == true;
-                _selectedElement.Background = prevIsEncoder
-                    ? GetBrush("CardBackgroundFillColorDefaultBrush")
-                    : GetBrush("ControlFillColorDefaultBrush");
-                _selectedElement.BorderBrush = prevIsEncoder
-                    ? GetBrush("AccentFillColorDefaultBrush")
-                    : GetBrush("ControlStrokeColorDefaultBrush");
-                _selectedElement.BorderThickness = new Thickness(1);
+                if (prevIsEncoder)
+                {
+                    _selectedElement.Background = GetBrush("CardBackgroundFillColorDefaultBrush");
+                    _selectedElement.BorderBrush = GetBrush("AccentFillColorDefaultBrush");
+                    _selectedElement.BorderThickness = new Thickness(1);
+                }
             }
 
             _selectedGeometry = key;
-            MarkSelected(border);
+            _selectedElement = border;
+            if (kind == "Rotary Encoder")
+            {
+                MarkEncoderSelected(border);
+            }
+            ApplyKeyStates();
 
             KeySelected?.Invoke(this, new SelectedKeyInfo
             {
@@ -396,7 +585,13 @@ public sealed partial class KeyboardCanvasControl : UserControl
         };
     }
 
-    private void MarkSelected(Border border)
+    private bool IsKeyHighlighted(KeyGeometryDto key) =>
+        key.Row.HasValue
+        && key.Col.HasValue
+        && !key.EncoderIndex.HasValue
+        && _highlightedKeys.Contains((key.Row.Value, key.Col.Value));
+
+    private void MarkEncoderSelected(Border border)
     {
         _selectedElement = border;
         border.Background = GetBrush("ControlFillColorTertiaryBrush");
@@ -417,6 +612,30 @@ public sealed partial class KeyboardCanvasControl : UserControl
             Angle = key.RotationAngle,
             CenterX = (key.RotationX - originX) * UnitPx - KeyGapPx / 2.0,
             CenterY = (key.RotationY - originY) * UnitPx - KeyGapPx / 2.0
+        };
+    }
+
+    private string FormatDisplayLabel(KeycodeLabelDto keycode)
+    {
+        if (string.IsNullOrEmpty(keycode.DisplayText))
+        {
+            return string.Empty;
+        }
+
+        if (!_useMacLabels)
+        {
+            return keycode.DisplayText;
+        }
+
+        return keycode.QmkId switch
+        {
+            "KC_LGUI" or "KC_RGUI" => "⌘ Cmd",
+            "KC_LALT" or "KC_RALT" => "⌥ Opt",
+            "KC_LCTL" or "KC_RCTL" => "⌃ Ctrl",
+            "KC_LSFT" or "KC_RSFT" => "⇧ Shift",
+            "KC_BSPC" => "⌫",
+            "KC_ENT" => "↩",
+            _ => keycode.DisplayText
         };
     }
 
@@ -444,7 +663,7 @@ public sealed partial class KeyboardCanvasControl : UserControl
                 .FirstOrDefault(e => e.EncoderIndex == encIndex);
             if (match is not null)
             {
-                return encDir == 0 ? match.Clockwise : match.CounterClockwise;
+                return encDir == 0 ? match.CounterClockwise : match.Clockwise;
             }
         }
 

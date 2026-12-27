@@ -34,6 +34,24 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Framework-dependent Windows App Runtime:* Requires end users to install the separate Windows App Runtime package first.
 - **Why unpackaged + self-contained:** Launches directly as a normal `.exe` alongside `vial_core.dll`, builds cleanly from the command line (`dotnet build`) without Visual Studio IDE, and simplifies portable/future distribution.
 
+## 2026-12-27 — Session Handles in `vial-ffi`: Opaque `u64` IDs
+
+- **Decision:** Keep open keyboard sessions (both `MockVialKeyboard` and `RealHidTransport`) inside a mutex-protected registry in `vial-ffi` and pass opaque `uint64_t` session IDs to C#/Swift.
+- **Other options considered:**
+  - *Raw heap pointers (`*mut Session`):* Risky across languages if a caller double-frees or uses a closed handle.
+  - *Stateless open-per-call:* Too slow and disruptive for live key edits, unlock countdown polling, and 50 ms matrix testing.
+- **Why `u64` IDs:** Safe against dangling pointers, clean error JSON if a closed ID is called, easy single-call cleanup (`vial_close_all_sessions_json`) on window close, and identical across WinUI 3 and AppKit.
+
+## 2026-12-27 — Safe `.vil` Backups: Sibling Temp File + Atomic Replace
+
+- **Decision:** Save `.vil` files by writing pretty JSON to a sibling `.tmp` file, flushing with `sync_all()`, and atomically replacing the target (using Win32 `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` and retry on Windows sharing/access locks).
+- **Why:** Prevents corrupted or half-written backup files if the app crashes or Windows Defender / sync tools briefly hold a lock.
+
+## 2026-12-27 — Real Keyboard Safety: Default Read-Only Toggle
+
+- **Decision:** Add a toolbar **Read-Only Safety** toggle that defaults to **Off** on the Virtual Test Keyboard and **On** whenever a real USB keyboard is opened, blocking writes, unlocks, and `.vil` restores until explicitly turned off.
+- **Why:** Protects real keyboards from accidental clicks during daily inspection or testing while keeping virtual demos immediately interactive.
+
 ## Open Decisions
 
 - **Project license:** `open` — Upstream `vial-kb/vial-gui` is **GPL-2.0-or-later**. We are writing this implementation cleanly from the public protocol structure, and we should confirm the exact license before publishing or distributing binaries.

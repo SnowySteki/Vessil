@@ -31,31 +31,168 @@ public static class VialCoreClient
     private static extern IntPtr vial_inspect_device_by_path_json(byte[] pathUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_open_mock_json();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_open_device_json(byte[] pathUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_close_session_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_close_all_sessions_json();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_snapshot_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_keycode_json(
+        ulong sessionId,
+        byte layer,
+        byte row,
+        byte col,
+        ushort keycode);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_encoder_json(
+        ulong sessionId,
+        byte layer,
+        byte encoderIndex,
+        byte dir,
+        ushort keycode);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_layout_options_json(ulong sessionId, uint value);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_unlock_start_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_unlock_poll_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_lock_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_poll_matrix_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_mock_set_matrix_key_json(
+        ulong sessionId,
+        byte row,
+        byte col,
+        byte pressed);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_keycode_catalog_json(byte layerCount);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_parse_keycode_json(byte[] exprUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_save_vil_json(ulong sessionId, byte[] filePathUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_load_vil_json(
+        ulong sessionId,
+        byte[] filePathUtf8,
+        byte ignoreUid);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern void vial_free_string(IntPtr ptr);
 
-    public static string GetVersion()
-    {
-        return UnwrapEnvelope<string>(TakeAndFreeString(vial_core_version()));
-    }
+    public static string GetVersion() =>
+        UnwrapEnvelope<string>(TakeAndFreeString(vial_core_version()));
 
-    public static List<DeviceInfoDto> ListDevices()
-    {
-        return UnwrapEnvelope<List<DeviceInfoDto>>(TakeAndFreeString(vial_list_devices_json()));
-    }
+    public static List<DeviceInfoDto> ListDevices() =>
+        UnwrapEnvelope<List<DeviceInfoDto>>(TakeAndFreeString(vial_list_devices_json()));
 
-    public static KeyboardSnapshotDto InspectMock()
-    {
-        return UnwrapEnvelope<KeyboardSnapshotDto>(TakeAndFreeString(vial_inspect_mock_json()));
-    }
+    public static KeyboardSnapshotDto InspectMock() =>
+        UnwrapEnvelope<KeyboardSnapshotDto>(TakeAndFreeString(vial_inspect_mock_json()));
 
     public static KeyboardSnapshotDto InspectDeviceByPath(string devicePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(devicePath);
-        byte[] pathUtf8 = Encoding.UTF8.GetBytes(devicePath + "\0");
         return UnwrapEnvelope<KeyboardSnapshotDto>(
-            TakeAndFreeString(vial_inspect_device_by_path_json(pathUtf8))
-        );
+            TakeAndFreeString(vial_inspect_device_by_path_json(ToUtf8NullTerminated(devicePath))));
     }
+
+    public static SessionOpenResultDto OpenMock() =>
+        UnwrapEnvelope<SessionOpenResultDto>(TakeAndFreeString(vial_open_mock_json()));
+
+    public static SessionOpenResultDto OpenDevice(string devicePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(devicePath);
+        return UnwrapEnvelope<SessionOpenResultDto>(
+            TakeAndFreeString(vial_open_device_json(ToUtf8NullTerminated(devicePath))));
+    }
+
+    public static bool CloseSession(ulong sessionId) =>
+        UnwrapEnvelope<bool>(TakeAndFreeString(vial_close_session_json(sessionId)));
+
+    public static int CloseAllSessions() =>
+        UnwrapEnvelope<int>(TakeAndFreeString(vial_close_all_sessions_json()));
+
+    public static KeyboardSnapshotDto GetSessionSnapshot(ulong sessionId) =>
+        UnwrapEnvelope<KeyboardSnapshotDto>(TakeAndFreeString(vial_session_snapshot_json(sessionId)));
+
+    public static KeycodeLabelDto SetKeycode(ulong sessionId, byte layer, byte row, byte col, ushort keycode) =>
+        UnwrapEnvelope<KeycodeLabelDto>(
+            TakeAndFreeString(vial_session_set_keycode_json(sessionId, layer, row, col, keycode)));
+
+    public static EncoderBindingDto SetEncoder(
+        ulong sessionId,
+        byte layer,
+        byte encoderIndex,
+        byte dir,
+        ushort keycode) =>
+        UnwrapEnvelope<EncoderBindingDto>(
+            TakeAndFreeString(vial_session_set_encoder_json(sessionId, layer, encoderIndex, dir, keycode)));
+
+    public static uint SetLayoutOptions(ulong sessionId, uint value) =>
+        UnwrapEnvelope<uint>(TakeAndFreeString(vial_session_set_layout_options_json(sessionId, value)));
+
+    public static UnlockPollResultDto UnlockStart(ulong sessionId) =>
+        UnwrapEnvelope<UnlockPollResultDto>(TakeAndFreeString(vial_session_unlock_start_json(sessionId)));
+
+    public static UnlockPollResultDto UnlockPoll(ulong sessionId) =>
+        UnwrapEnvelope<UnlockPollResultDto>(TakeAndFreeString(vial_session_unlock_poll_json(sessionId)));
+
+    public static bool Lock(ulong sessionId) =>
+        UnwrapEnvelope<bool>(TakeAndFreeString(vial_session_lock_json(sessionId)));
+
+    public static bool[][] PollMatrix(ulong sessionId) =>
+        UnwrapEnvelope<bool[][]>(TakeAndFreeString(vial_session_poll_matrix_json(sessionId)));
+
+    public static bool MockSetMatrixKey(ulong sessionId, byte row, byte col, bool pressed) =>
+        UnwrapEnvelope<bool>(
+            TakeAndFreeString(vial_session_mock_set_matrix_key_json(sessionId, row, col, pressed ? (byte)1 : (byte)0)));
+
+    public static List<KeycodeCategoryDto> GetKeycodeCatalog(byte layerCount) =>
+        UnwrapEnvelope<List<KeycodeCategoryDto>>(TakeAndFreeString(vial_keycode_catalog_json(layerCount)));
+
+    public static KeycodeLabelDto ParseKeycode(string expression) =>
+        UnwrapEnvelope<KeycodeLabelDto>(
+            TakeAndFreeString(vial_parse_keycode_json(ToUtf8NullTerminated(expression ?? string.Empty))));
+
+    public static bool SaveVil(ulong sessionId, string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        return UnwrapEnvelope<bool>(
+            TakeAndFreeString(vial_session_save_vil_json(sessionId, ToUtf8NullTerminated(filePath))));
+    }
+
+    public static LoadVilResultDto LoadVil(ulong sessionId, string filePath, bool ignoreUid = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        return UnwrapEnvelope<LoadVilResultDto>(
+            TakeAndFreeString(vial_session_load_vil_json(
+                sessionId,
+                ToUtf8NullTerminated(filePath),
+                ignoreUid ? (byte)1 : (byte)0)));
+    }
+
+    private static byte[] ToUtf8NullTerminated(string text) => Encoding.UTF8.GetBytes(text + "\0");
 
     private static string TakeAndFreeString(IntPtr ptr)
     {
@@ -104,6 +241,87 @@ public sealed class FfiEnvelope<T>
 
     [JsonPropertyName("error")]
     public string? Error { get; set; }
+}
+
+public sealed class SessionOpenResultDto
+{
+    [JsonPropertyName("session_id")]
+    public ulong SessionId { get; set; }
+
+    [JsonPropertyName("snapshot")]
+    public KeyboardSnapshotDto Snapshot { get; set; } = new();
+}
+
+public sealed class UnlockPollResultDto
+{
+    [JsonPropertyName("unlocked")]
+    public bool Unlocked { get; set; }
+
+    [JsonPropertyName("unlock_in_progress")]
+    public bool UnlockInProgress { get; set; }
+
+    [JsonPropertyName("counter")]
+    public byte Counter { get; set; }
+}
+
+public sealed class KeycodeEntryDto
+{
+    [JsonPropertyName("code")]
+    public ushort Code { get; set; }
+
+    [JsonPropertyName("qmk_id")]
+    public string QmkId { get; set; } = string.Empty;
+
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("mac_label")]
+    public string? MacLabel { get; set; }
+
+    [JsonPropertyName("category")]
+    public string Category { get; set; } = string.Empty;
+
+    [JsonPropertyName("aliases")]
+    public List<string> Aliases { get; set; } = [];
+
+    public string GetDisplayLabel(bool useMacLabels) =>
+        useMacLabels && !string.IsNullOrEmpty(MacLabel) ? MacLabel : Label;
+}
+
+public sealed class KeycodeCategoryDto
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("keycodes")]
+    public List<KeycodeEntryDto> Keycodes { get; set; } = [];
+}
+
+public sealed class RestoreSummaryDto
+{
+    [JsonPropertyName("keys_updated")]
+    public int KeysUpdated { get; set; }
+
+    [JsonPropertyName("encoders_updated")]
+    public int EncodersUpdated { get; set; }
+
+    [JsonPropertyName("layout_options_updated")]
+    public bool LayoutOptionsUpdated { get; set; }
+
+    [JsonPropertyName("skipped_out_of_bounds")]
+    public int SkippedOutOfBounds { get; set; }
+}
+
+public sealed class LoadVilResultDto
+{
+    [JsonPropertyName("summary")]
+    public RestoreSummaryDto Summary { get; set; } = new();
+
+    [JsonPropertyName("snapshot")]
+    public KeyboardSnapshotDto Snapshot { get; set; } = new();
 }
 
 public sealed class DeviceInfoDto
