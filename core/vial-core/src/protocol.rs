@@ -72,7 +72,22 @@ pub const CMD_VIA_GET_KEYBOARD_VALUE: u8 = 0x02;
 pub const CMD_VIA_SET_KEYBOARD_VALUE: u8 = 0x03;
 pub const CMD_VIA_GET_KEYCODE: u8 = 0x04;
 pub const CMD_VIA_SET_KEYCODE: u8 = 0x05;
+pub const CMD_VIA_LIGHTING_SET_VALUE: u8 = 0x07;
+pub const CMD_VIA_LIGHTING_GET_VALUE: u8 = 0x08;
+pub const CMD_VIA_LIGHTING_SAVE: u8 = 0x09;
 pub const CMD_VIA_MACRO_GET_COUNT: u8 = 0x0C;
+
+// --- Lighting sub-commands ---
+pub const QMK_BACKLIGHT_BRIGHTNESS: u8 = 0x09;
+pub const QMK_BACKLIGHT_EFFECT: u8 = 0x0A;
+pub const QMK_RGBLIGHT_BRIGHTNESS: u8 = 0x80;
+pub const QMK_RGBLIGHT_EFFECT: u8 = 0x81;
+pub const QMK_RGBLIGHT_EFFECT_SPEED: u8 = 0x82;
+pub const QMK_RGBLIGHT_COLOR: u8 = 0x83;
+pub const VIALRGB_GET_INFO: u8 = 0x40;
+pub const VIALRGB_GET_MODE: u8 = 0x41;
+pub const VIALRGB_GET_SUPPORTED: u8 = 0x42;
+pub const VIALRGB_SET_MODE: u8 = 0x41;
 pub const CMD_VIA_MACRO_GET_BUFFER_SIZE: u8 = 0x0D;
 pub const CMD_VIA_MACRO_GET_BUFFER: u8 = 0x0E;
 pub const CMD_VIA_MACRO_SET_BUFFER: u8 = 0x0F;
@@ -310,6 +325,46 @@ pub fn build_vial_dynamic_set_entry(
     let mut pkt = packet_with(&[CMD_VIA_VIAL_PREFIX, CMD_VIAL_DYNAMIC_ENTRY_OP, sub_cmd, idx]);
     pkt[4..4 + payload.len()].copy_from_slice(payload);
     Ok(pkt)
+}
+
+pub fn build_via_lighting_get_value(id: u8) -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_LIGHTING_GET_VALUE, id])
+}
+
+pub fn build_via_lighting_set_u8(id: u8, value: u8) -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_LIGHTING_SET_VALUE, id, value])
+}
+
+pub fn build_via_rgblight_set_color(hue: u8, sat: u8) -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_LIGHTING_SET_VALUE, QMK_RGBLIGHT_COLOR, hue, sat])
+}
+
+pub fn build_via_lighting_save() -> [u8; MSG_LEN] {
+    packet_with(&[CMD_VIA_LIGHTING_SAVE])
+}
+
+pub fn build_vialrgb_get_supported(after_effect: u16) -> [u8; MSG_LEN] {
+    let b = after_effect.to_le_bytes();
+    packet_with(&[
+        CMD_VIA_LIGHTING_GET_VALUE,
+        VIALRGB_GET_SUPPORTED,
+        b[0],
+        b[1],
+    ])
+}
+
+pub fn build_vialrgb_set_mode(mode: u16, speed: u8, hue: u8, sat: u8, val: u8) -> [u8; MSG_LEN] {
+    let m = mode.to_le_bytes();
+    packet_with(&[
+        CMD_VIA_LIGHTING_SET_VALUE,
+        VIALRGB_SET_MODE,
+        m[0],
+        m[1],
+        speed,
+        hue,
+        sat,
+        val,
+    ])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

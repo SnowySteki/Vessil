@@ -205,6 +205,7 @@ public sealed partial class MainWindow : Window
 
         AnyKeyButton.IsEnabled = hasSession;
         MacroEditor.SetReadOnly(readOnly);
+        LightingEditor.SetReadOnly(readOnly);
         DynamicEntriesView.SetReadOnly(readOnly);
         UpdateLockBadge();
     }
@@ -457,6 +458,12 @@ public sealed partial class MainWindow : Window
                 IsReadOnlyActive,
                 OsLabelsToggle.IsOn);
 
+            LightingEditor.SetSession(
+                opened.SessionId,
+                opened.Snapshot,
+                _sessionLock,
+                IsReadOnlyActive);
+
             DynamicEntriesView.SetSession(
                 CurrentDynamicKind(),
                 opened.SessionId,
@@ -491,6 +498,7 @@ public sealed partial class MainWindow : Window
             KeyboardCanvas.SetKeyboard(null, 0, []);
             MatrixCanvas.SetKeyboard(null, 0, []);
             MacroEditor.ClearSession();
+            LightingEditor.ClearSession();
             DynamicEntriesView.ClearSession();
             UpdateSafetyUi();
             ShowError($"Could not open keyboard: {ex.Message}");
@@ -1726,6 +1734,7 @@ public sealed partial class MainWindow : Window
 
         bool isKeymap = sender.SelectedItem == TabKeymap;
         bool isMacros = sender.SelectedItem == TabMacros;
+        bool isLighting = sender.SelectedItem == TabLighting;
         bool isDynamic = sender.SelectedItem == TabTapDance
             || sender.SelectedItem == TabCombos
             || sender.SelectedItem == TabKeyOverrides
@@ -1744,11 +1753,12 @@ public sealed partial class MainWindow : Window
 
         KeymapView.Visibility = isKeymap ? Visibility.Visible : Visibility.Collapsed;
         MacroEditor.Visibility = isMacros ? Visibility.Visible : Visibility.Collapsed;
+        LightingEditor.Visibility = isLighting ? Visibility.Visible : Visibility.Collapsed;
         DynamicEntriesView.Visibility = isDynamic ? Visibility.Visible : Visibility.Collapsed;
         MatrixTesterView.Visibility = isMatrix ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderView.Visibility = (!isKeymap && !isMacros && !isDynamic && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderView.Visibility = (!isKeymap && !isMacros && !isLighting && !isDynamic && !isMatrix) ? Visibility.Visible : Visibility.Collapsed;
 
-        if (!isKeymap && !isMacros && !isDynamic && !isMatrix)
+        if (!isKeymap && !isMacros && !isLighting && !isDynamic && !isMatrix)
         {
             PlaceholderTitle.Text = sender.SelectedItem.Text;
             PlaceholderDescription.Text =

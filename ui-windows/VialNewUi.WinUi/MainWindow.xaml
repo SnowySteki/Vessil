@@ -456,6 +456,12 @@
                 MacrosSaved="MacroEditor_MacrosSaved"
                 StatusMessage="MacroEditor_StatusMessage" />
 
+            <!-- Live Lighting Editor view (Step 4C) -->
+            <controls:LightingEditorControl
+                x:Name="LightingEditor"
+                Visibility="Collapsed"
+                StatusMessage="MacroEditor_StatusMessage" />
+
             <!-- Live Dynamic Entries view (Step 4B: Tap Dance, Combos, Key Overrides, Alt Repeat Key) -->
             <controls:DynamicEntriesControl
                 x:Name="DynamicEntriesView"

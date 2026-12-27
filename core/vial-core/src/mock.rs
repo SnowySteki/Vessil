@@ -14,11 +14,13 @@ use crate::protocol::{
     CMD_VIAL_GET_KEYBOARD_ID, CMD_VIAL_GET_SIZE, CMD_VIAL_GET_UNLOCK_STATUS, CMD_VIAL_LOCK,
     CMD_VIAL_SET_ENCODER, CMD_VIAL_UNLOCK_POLL, CMD_VIAL_UNLOCK_START, CMD_VIA_GET_KEYBOARD_VALUE,
     CMD_VIA_GET_LAYER_COUNT, CMD_VIA_GET_PROTOCOL_VERSION, CMD_VIA_KEYMAP_GET_BUFFER,
+    CMD_VIA_LIGHTING_GET_VALUE, CMD_VIA_LIGHTING_SAVE, CMD_VIA_LIGHTING_SET_VALUE,
     CMD_VIA_MACRO_GET_BUFFER, CMD_VIA_MACRO_GET_BUFFER_SIZE, CMD_VIA_MACRO_GET_COUNT,
     CMD_VIA_MACRO_SET_BUFFER, CMD_VIA_SET_KEYBOARD_VALUE, CMD_VIA_SET_KEYCODE, CMD_VIA_VIAL_PREFIX,
     DYNAMIC_VIAL_ALT_REPEAT_KEY_GET, DYNAMIC_VIAL_ALT_REPEAT_KEY_SET, DYNAMIC_VIAL_COMBO_GET,
     DYNAMIC_VIAL_COMBO_SET, DYNAMIC_VIAL_GET_NUMBER_OF_ENTRIES, DYNAMIC_VIAL_KEY_OVERRIDE_GET,
     DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET, DYNAMIC_VIAL_TAP_DANCE_SET, MSG_LEN,
+    VIALRGB_GET_INFO, VIALRGB_GET_MODE, VIALRGB_GET_SUPPORTED, VIALRGB_SET_MODE,
     VIA_LAYOUT_OPTIONS, VIA_SWITCH_MATRIX_STATE,
 };
 use crate::transport::HidTransport;
@@ -59,6 +61,13 @@ pub struct MockVialKeyboard {
     combos: Vec<[u8; 10]>,
     key_overrides: Vec<[u8; 10]>,
     alt_repeat_keys: Vec<[u8; 6]>,
+    rgb_mode: u16,
+    rgb_speed: u8,
+    rgb_hue: u8,
+    rgb_sat: u8,
+    rgb_val: u8,
+    rgb_max_brightness: u8,
+    rgb_supported_effects: Vec<u16>,
 }
 
 impl Default for MockVialKeyboard {
@@ -73,6 +82,7 @@ impl MockVialKeyboard {
             "name": "Vial-NewUI Virtual 4x5",
             "vendorId": "0xFEED",
             "productId": "0x0001",
+            "lighting": "vialrgb",
             "matrix": { "rows": 4, "cols": 5 },
             "layouts": {
                 "labels": ["Split Bottom Right"],
@@ -235,6 +245,13 @@ impl MockVialKeyboard {
             combos,
             key_overrides,
             alt_repeat_keys,
+            rgb_mode: 2, // Solid Color
+            rgb_speed: 128,
+            rgb_hue: 150,
+            rgb_sat: 220,
+            rgb_val: 180,
+            rgb_max_brightness: 200,
+            rgb_supported_effects: vec![0, 2, 4, 5, 6, 13, 14, 16, 20, 29, 30, 39],
         }
     }
 
@@ -317,6 +334,54 @@ impl HidTransport for MockVialKeyboard {
                     self.keymap[layer][row][col] = keycode;
                 }
                 resp.copy_from_slice(packet);
+            }
+            CMD_VIA_LIGHTING_GET_VALUE => match packet[1] {
+                VIALRGB_GET_INFO => {
+                    resp[0] = CMD_VIA_LIGHTING_GET_VALUE;
+                    resp[1] = VIALRGB_GET_INFO;
+                    resp[2..4].copy_from_slice(&1u16.to_le_bytes()); // VialRGB v1
+                    resp[4] = self.rgb_max_brightness;
+                }
+                VIALRGB_GET_MODE => {
+                    resp[0] = CMD_VIA_LIGHTING_GET_VALUE;
+                    resp[1] = VIALRGB_GET_MODE;
+                    resp[2..4].copy_from_slice(&self.rgb_mode.to_le_bytes());
+                    resp[4] = self.rgb_speed;
+                    resp[5] = self.rgb_hue;
+                    resp[6] = self.rgb_sat;
+                    resp[7] = self.rgb_val;
+                }
+                VIALRGB_GET_SUPPORTED => {
+                    resp[0] = CMD_VIA_LIGHTING_GET_VALUE;
+                    resp[1] = VIALRGB_GET_SUPPORTED;
+                    let after = u16::from_le_bytes([packet[2], packet[3]]);
+                    let mut out = 2usize;
+                    let mut wrote_any = false;
+                    for &id in &self.rgb_supported_effects {
+                        if id > after && out + 2 <= MSG_LEN {
+                            resp[out..out + 2].copy_from_slice(&id.to_le_bytes());
+                            out += 2;
+                            wrote_any = true;
+                        }
+                    }
+                    if out + 2 <= MSG_LEN || !wrote_any {
+                        resp[out..out + 2].copy_from_slice(&0xFFFFu16.to_le_bytes());
+                    }
+                }
+                _ => {}
+            },
+            CMD_VIA_LIGHTING_SET_VALUE => {
+                if packet[1] == VIALRGB_SET_MODE {
+                    self.rgb_mode = u16::from_le_bytes([packet[2], packet[3]]);
+                    self.rgb_speed = packet[4];
+                    self.rgb_hue = packet[5];
+                    self.rgb_sat = packet[6];
+                    self.rgb_val = packet[7].min(self.rgb_max_brightness);
+                }
+                resp.copy_from_slice(packet);
+            }
+            CMD_VIA_LIGHTING_SAVE => {
+                resp[0] = CMD_VIA_LIGHTING_SAVE;
             }
             CMD_VIA_KEYMAP_GET_BUFFER => {
                 let offset = u16::from_be_bytes([packet[1], packet[2]]) as usize;

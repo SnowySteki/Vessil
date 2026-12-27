@@ -10,19 +10,25 @@ use crate::dynamic::{
 use crate::error::VialError;
 use crate::keycodes::{decode_keycode_for_protocol, KeycodeLabel};
 use crate::kle::{parse_kle_keymap, KeyGeometry};
+use crate::lighting::{
+    qmk_rgblight_effects, vialrgb_effects_from_ids, BacklightState, LightingState, LightingUpdate,
+    RgblightState, VialRgbState,
+};
 use crate::macros::{
     deserialize_macros, measure_macros as measure_macro_list, normalize_macros_labels,
     serialize_macros, MacroAction, MacroMeasureResult, MacroSaveResult,
 };
 use crate::protocol::{
     build_via_get_layer_count, build_via_get_layout_options, build_via_get_matrix_state,
-    build_via_get_protocol_version, build_via_keymap_get_buffer, build_via_macro_get_buffer,
+    build_via_get_protocol_version, build_via_keymap_get_buffer, build_via_lighting_get_value,
+    build_via_lighting_save, build_via_lighting_set_u8, build_via_macro_get_buffer,
     build_via_macro_get_buffer_size, build_via_macro_get_count, build_via_macro_set_buffer,
-    build_via_set_keycode, build_via_set_layout_options, build_vial_dynamic_get_counts,
-    build_vial_dynamic_get_entry, build_vial_dynamic_set_entry, build_vial_get_definition,
-    build_vial_get_encoder, build_vial_get_keyboard_id, build_vial_get_size,
-    build_vial_get_unlock_status, build_vial_lock, build_vial_set_encoder, build_vial_unlock_poll,
-    build_vial_unlock_start, parse_via_keymap_chunk, parse_via_layer_count,
+    build_via_rgblight_set_color, build_via_set_keycode, build_via_set_layout_options,
+    build_vial_dynamic_get_counts, build_vial_dynamic_get_entry, build_vial_dynamic_set_entry,
+    build_vial_get_definition, build_vial_get_encoder, build_vial_get_keyboard_id,
+    build_vial_get_size, build_vial_get_unlock_status, build_vial_lock, build_vial_set_encoder,
+    build_vial_unlock_poll, build_vial_unlock_start, build_vialrgb_get_supported,
+    build_vialrgb_set_mode, parse_via_keymap_chunk, parse_via_layer_count,
     parse_via_layout_options, parse_via_macro_buffer_size, parse_via_macro_chunk,
     parse_via_macro_count, parse_via_matrix_state, parse_via_protocol_version, parse_vial_encoder,
     parse_vial_keyboard_id, parse_vial_size, parse_vial_unlock_poll, parse_vial_unlock_status,
@@ -31,6 +37,8 @@ use crate::protocol::{
     DYNAMIC_VIAL_KEY_OVERRIDE_GET, DYNAMIC_VIAL_KEY_OVERRIDE_SET, DYNAMIC_VIAL_TAP_DANCE_GET,
     DYNAMIC_VIAL_TAP_DANCE_SET, MAX_DECOMPRESSED_DEFINITION_BYTES, MAX_DEFINITION_BYTES,
     MAX_KEYMAP_BYTES, MAX_LAYERS, MAX_MACRO_BUFFER_BYTES, MAX_MATRIX_DIM, MSG_LEN,
+    QMK_BACKLIGHT_BRIGHTNESS, QMK_BACKLIGHT_EFFECT, QMK_RGBLIGHT_BRIGHTNESS, QMK_RGBLIGHT_COLOR,
+    QMK_RGBLIGHT_EFFECT, QMK_RGBLIGHT_EFFECT_SPEED, VIALRGB_GET_INFO, VIALRGB_GET_MODE,
     VIAL_PROTOCOL_DYNAMIC,
 };
 use crate::transport::HidTransport;
@@ -98,6 +106,8 @@ pub struct KeyboardSnapshot {
     pub key_overrides: Vec<KeyOverrideEntry>,
     #[serde(default)]
     pub alt_repeat_keys: Vec<AltRepeatKeyEntry>,
+    #[serde(default)]
+    pub lighting: LightingState,
 }
 
 /// Writer that refuses to grow past a fixed byte cap (guards against malformed compressed streams).
@@ -336,7 +346,10 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
     // 9. Read dynamic entries (Tap Dance, Combos, Key Overrides, Alt Repeat Key)
     let dynamic_state = read_dynamic_from_transport(transport, vial_protocol)?;
 
-    // 10. Read Vial security unlock status
+    // 10. Read lighting state (QMK Backlight, QMK RGBLight, VialRGB) if declared in definition
+    let lighting = read_lighting_from_transport(transport, &definition)?;
+
+    // 11. Read Vial security unlock status
     let unlock_resp = transport.send_recv(&build_vial_get_unlock_status())?;
     let unlock = parse_vial_unlock_status(&unlock_resp);
 
@@ -369,6 +382,109 @@ pub fn inspect_keyboard<T: HidTransport>(transport: &mut T) -> Result<KeyboardSn
         combos: dynamic_state.combos,
         key_overrides: dynamic_state.key_overrides,
         alt_repeat_keys: dynamic_state.alt_repeat_keys,
+        lighting,
+    })
+}
+
+fn read_lighting_from_transport<T: HidTransport>(
+    transport: &mut T,
+    definition: &Value,
+) -> Result<LightingState, VialError> {
+    let kind = definition
+        .get("lighting")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    let has_backlight = matches!(kind, "qmk_backlight" | "qmk_backlight_rgblight");
+    let has_rgblight = matches!(kind, "qmk_rgblight" | "qmk_backlight_rgblight");
+    let has_vialrgb = kind == "vialrgb";
+
+    let backlight = if has_backlight {
+        let br = transport.send_recv(&build_via_lighting_get_value(QMK_BACKLIGHT_BRIGHTNESS))?;
+        let ef = transport.send_recv(&build_via_lighting_get_value(QMK_BACKLIGHT_EFFECT))?;
+        Some(BacklightState {
+            brightness: br[2],
+            breathing: ef[2] != 0,
+        })
+    } else {
+        None
+    };
+
+    let rgblight = if has_rgblight {
+        let br = transport.send_recv(&build_via_lighting_get_value(QMK_RGBLIGHT_BRIGHTNESS))?;
+        let ef = transport.send_recv(&build_via_lighting_get_value(QMK_RGBLIGHT_EFFECT))?;
+        let sp = transport.send_recv(&build_via_lighting_get_value(QMK_RGBLIGHT_EFFECT_SPEED))?;
+        let co = transport.send_recv(&build_via_lighting_get_value(QMK_RGBLIGHT_COLOR))?;
+        Some(RgblightState {
+            brightness: br[2],
+            effect: ef[2],
+            speed: sp[2],
+            hue: co[2],
+            sat: co[3],
+            effects: qmk_rgblight_effects(),
+        })
+    } else {
+        None
+    };
+
+    let vialrgb = if has_vialrgb {
+        let info = transport.send_recv(&build_via_lighting_get_value(VIALRGB_GET_INFO))?;
+        let version = u16::from_le_bytes([info[2], info[3]]);
+        let maximum_brightness = info[4];
+        if version == 1 {
+            let mut ids = vec![0u16];
+            let mut max_effect = 0u16;
+            // Bounded loop protects against broken firmware returning non-advancing IDs.
+            for _ in 0..64 {
+                if max_effect == 0xFFFF {
+                    break;
+                }
+                let resp = transport.send_recv(&build_vialrgb_get_supported(max_effect))?;
+                let mut next_max = max_effect;
+                let mut saw_end = false;
+                for pair in resp[2..].as_chunks::<2>().0 {
+                    let val = u16::from_le_bytes([pair[0], pair[1]]);
+                    if val == 0xFFFF {
+                        saw_end = true;
+                    } else if !ids.contains(&val) {
+                        ids.push(val);
+                    }
+                    if val > next_max {
+                        next_max = val;
+                    }
+                }
+                if saw_end || next_max <= max_effect {
+                    break;
+                }
+                max_effect = next_max;
+            }
+            let mode_resp = transport.send_recv(&build_via_lighting_get_value(VIALRGB_GET_MODE))?;
+            let mode = u16::from_le_bytes([mode_resp[2], mode_resp[3]]);
+            let speed = mode_resp[4];
+            let hue = mode_resp[5];
+            let sat = mode_resp[6];
+            let val = mode_resp[7];
+            Some(VialRgbState {
+                version,
+                maximum_brightness,
+                mode,
+                speed,
+                hue,
+                sat,
+                val,
+                supported_effects: vialrgb_effects_from_ids(&ids),
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(LightingState {
+        backlight,
+        rgblight,
+        vialrgb,
     })
 }
 
@@ -792,6 +908,110 @@ impl<T: HidTransport> VialKeyboard<T> {
         self.transport.send_recv(&pkt)?;
         self.snapshot.alt_repeat_keys[usize::from(idx)] = normalized.clone();
         Ok(normalized)
+    }
+
+    /// Applies one live lighting setting update and returns the updated lighting state.
+    pub fn set_lighting(&mut self, update: LightingUpdate) -> Result<LightingState, VialError> {
+        match update {
+            LightingUpdate::BacklightBrightness { value } => {
+                let bl = self.snapshot.lighting.backlight.as_mut().ok_or_else(|| {
+                    VialError::Unsupported("QMK Backlight is not available.".into())
+                })?;
+                self.transport
+                    .send_recv(&build_via_lighting_set_u8(QMK_BACKLIGHT_BRIGHTNESS, value))?;
+                bl.brightness = value;
+            }
+            LightingUpdate::BacklightBreathing { enabled } => {
+                let bl = self.snapshot.lighting.backlight.as_mut().ok_or_else(|| {
+                    VialError::Unsupported("QMK Backlight is not available.".into())
+                })?;
+                self.transport.send_recv(&build_via_lighting_set_u8(
+                    QMK_BACKLIGHT_EFFECT,
+                    u8::from(enabled),
+                ))?;
+                bl.breathing = enabled;
+            }
+            LightingUpdate::RgblightBrightness { value } => {
+                let rgb = self.snapshot.lighting.rgblight.as_mut().ok_or_else(|| {
+                    VialError::Unsupported("QMK RGBLight is not available.".into())
+                })?;
+                self.transport
+                    .send_recv(&build_via_lighting_set_u8(QMK_RGBLIGHT_BRIGHTNESS, value))?;
+                rgb.brightness = value;
+            }
+            LightingUpdate::RgblightEffect { effect } => {
+                let rgb = self.snapshot.lighting.rgblight.as_mut().ok_or_else(|| {
+                    VialError::Unsupported("QMK RGBLight is not available.".into())
+                })?;
+                self.transport
+                    .send_recv(&build_via_lighting_set_u8(QMK_RGBLIGHT_EFFECT, effect))?;
+                rgb.effect = effect;
+            }
+            LightingUpdate::RgblightSpeed { value } => {
+                let rgb = self.snapshot.lighting.rgblight.as_mut().ok_or_else(|| {
+                    VialError::Unsupported("QMK RGBLight is not available.".into())
+                })?;
+                self.transport
+                    .send_recv(&build_via_lighting_set_u8(QMK_RGBLIGHT_EFFECT_SPEED, value))?;
+                rgb.speed = value;
+            }
+            LightingUpdate::RgblightColor { hue, sat, val } => {
+                let rgb = self.snapshot.lighting.rgblight.as_mut().ok_or_else(|| {
+                    VialError::Unsupported("QMK RGBLight is not available.".into())
+                })?;
+                self.transport
+                    .send_recv(&build_via_lighting_set_u8(QMK_RGBLIGHT_BRIGHTNESS, val))?;
+                self.transport
+                    .send_recv(&build_via_rgblight_set_color(hue, sat))?;
+                rgb.brightness = val;
+                rgb.hue = hue;
+                rgb.sat = sat;
+            }
+            LightingUpdate::VialRgbMode { mode } => {
+                let vrgb =
+                    self.snapshot.lighting.vialrgb.as_mut().ok_or_else(|| {
+                        VialError::Unsupported("VialRGB is not available.".into())
+                    })?;
+                self.transport.send_recv(&build_vialrgb_set_mode(
+                    mode, vrgb.speed, vrgb.hue, vrgb.sat, vrgb.val,
+                ))?;
+                vrgb.mode = mode;
+            }
+            LightingUpdate::VialRgbSpeed { value } => {
+                let vrgb =
+                    self.snapshot.lighting.vialrgb.as_mut().ok_or_else(|| {
+                        VialError::Unsupported("VialRGB is not available.".into())
+                    })?;
+                self.transport.send_recv(&build_vialrgb_set_mode(
+                    vrgb.mode, value, vrgb.hue, vrgb.sat, vrgb.val,
+                ))?;
+                vrgb.speed = value;
+            }
+            LightingUpdate::VialRgbColor { hue, sat, val } => {
+                let vrgb =
+                    self.snapshot.lighting.vialrgb.as_mut().ok_or_else(|| {
+                        VialError::Unsupported("VialRGB is not available.".into())
+                    })?;
+                let clamped_val = val.min(vrgb.maximum_brightness);
+                self.transport.send_recv(&build_vialrgb_set_mode(
+                    vrgb.mode,
+                    vrgb.speed,
+                    hue,
+                    sat,
+                    clamped_val,
+                ))?;
+                vrgb.hue = hue;
+                vrgb.sat = sat;
+                vrgb.val = clamped_val;
+            }
+        }
+        Ok(self.snapshot.lighting.clone())
+    }
+
+    /// Saves current lighting settings to keyboard EEPROM.
+    pub fn save_lighting(&mut self) -> Result<(), VialError> {
+        self.transport.send_recv(&build_via_lighting_save())?;
+        Ok(())
     }
 
     /// Begins the Vial security unlock sequence and returns the first poll status.

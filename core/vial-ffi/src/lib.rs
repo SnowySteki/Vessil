@@ -18,9 +18,9 @@ use vial_core::{
     apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog,
     keycode_catalog_for_keyboard, keycode_catalog_full, list_vial_devices, load_vil_file,
     optimize_recorded_events, parse_keycode, parse_keycode_for_protocol, save_vil_file_atomic,
-    AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot, MacroAction,
-    MacroMeasureResult, MacroSaveResult, MockVialKeyboard, RealHidTransport, RecordedKeyEvent,
-    RestoreSummary, TapDanceEntry, VialError, VialKeyboard,
+    AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot, LightingState,
+    LightingUpdate, MacroAction, MacroMeasureResult, MacroSaveResult, MockVialKeyboard,
+    RealHidTransport, RecordedKeyEvent, RestoreSummary, TapDanceEntry, VialError, VialKeyboard,
 };
 
 #[derive(Serialize)]
@@ -172,6 +172,20 @@ impl Session {
         match self {
             Session::Mock(kb) => kb.set_alt_repeat_key(idx, entry),
             Session::Real(kb) => kb.set_alt_repeat_key(idx, entry),
+        }
+    }
+
+    fn set_lighting(&mut self, update: LightingUpdate) -> Result<LightingState, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_lighting(update),
+            Session::Real(kb) => kb.set_lighting(update),
+        }
+    }
+
+    fn save_lighting(&mut self) -> Result<(), VialError> {
+        match self {
+            Session::Mock(kb) => kb.save_lighting(),
+            Session::Real(kb) => kb.save_lighting(),
         }
     }
 
@@ -797,6 +811,40 @@ pub unsafe extern "C" fn vial_session_set_alt_repeat_key_json(
             Ok(saved) => ok_json(saved),
             Err(e) => err_json(e.to_string()),
         }
+    })
+}
+
+/// Applies one live lighting update on an open session and returns the updated lighting state.
+///
+/// # Safety
+/// `update_json` must be a valid, null-terminated UTF-8 C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_lighting_json(
+    session_id: u64,
+    update_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(update_json, "Lighting update JSON") {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let update: LightingUpdate = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("Invalid lighting update JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_lighting(update)) {
+            Ok(state) => ok_json(state),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Persists current lighting settings to keyboard EEPROM.
+#[no_mangle]
+pub extern "C" fn vial_session_save_lighting_json(session_id: u64) -> *mut c_char {
+    guarded(|| match with_session(session_id, Session::save_lighting) {
+        Ok(()) => ok_json(true),
+        Err(e) => err_json(e.to_string()),
     })
 }
 

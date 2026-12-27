@@ -53,6 +53,9 @@ char* vial_session_set_combo_json(uint64_t session_id, uint8_t idx, const char* 
 char* vial_session_set_key_override_json(uint64_t session_id, uint8_t idx, const char* entry_json);
 char* vial_session_set_alt_repeat_key_json(uint64_t session_id, uint8_t idx, const char* entry_json);
 
+char* vial_session_set_lighting_json(uint64_t session_id, const char* update_json);
+char* vial_session_save_lighting_json(uint64_t session_id);
+
 char* vial_session_save_vil_json(uint64_t session_id, const char* file_path);
 char* vial_session_load_vil_json(uint64_t session_id, const char* file_path, uint8_t ignore_uid);
 

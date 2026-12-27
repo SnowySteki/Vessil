@@ -1,0 +1,323 @@
+<UserControl
+    x:Class="VialNewUi.WinUi.Controls.LightingEditorControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid>
+        <!-- Unsupported state -->
+        <Border
+            x:Name="UnsupportedCard"
+            Padding="32"
+            CornerRadius="12"
+            Visibility="Collapsed"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+                <TextBlock
+                    Text="Lighting Not Available"
+                    FontSize="18"
+                    FontWeight="SemiBold"
+                    HorizontalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <TextBlock
+                    x:Name="UnsupportedText"
+                    Text="This keyboard does not declare Backlight, RGBLight, or VialRGB in its definition."
+                    FontSize="12"
+                    TextWrapping="Wrap"
+                    TextAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Lighting controls -->
+        <Grid x:Name="EditorGrid" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" MaxWidth="680" HorizontalAlignment="Center">
+                    <!-- VialRGB card -->
+                    <Border
+                        x:Name="VialRgbCard"
+                        Padding="20"
+                        CornerRadius="12"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                        <StackPanel Spacing="16">
+                            <TextBlock
+                                Text="VialRGB (Per-Key RGB)"
+                                FontSize="16"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Effect" FontSize="12" VerticalAlignment="Center" />
+                                <ComboBox
+                                    x:Name="VialRgbEffectCombo"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="VialRgbEffectCombo_SelectionChanged" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="48" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Brightness" FontSize="12" VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="VialRgbBrightnessSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="255"
+                                    ValueChanged="VialRgbBrightnessSlider_ValueChanged" />
+                                <TextBlock
+                                    x:Name="VialRgbBrightnessValue"
+                                    Grid.Column="2"
+                                    Text="0"
+                                    FontSize="12"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="48" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Speed" FontSize="12" VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="VialRgbSpeedSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="255"
+                                    ValueChanged="VialRgbSpeedSlider_ValueChanged" />
+                                <TextBlock
+                                    x:Name="VialRgbSpeedValue"
+                                    Grid.Column="2"
+                                    Text="0"
+                                    FontSize="12"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Color" FontSize="12" VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="VialRgbColorButton"
+                                    Grid.Column="1"
+                                    Width="120"
+                                    Height="36"
+                                    CornerRadius="6"
+                                    Padding="4"
+                                    Click="VialRgbColorButton_Click">
+                                    <Border
+                                        x:Name="VialRgbColorSwatch"
+                                        HorizontalAlignment="Stretch"
+                                        VerticalAlignment="Stretch"
+                                        CornerRadius="4"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- QMK RGBLight (Underglow) card -->
+                    <Border
+                        x:Name="RgblightCard"
+                        Padding="20"
+                        CornerRadius="12"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                        <StackPanel Spacing="16">
+                            <TextBlock
+                                Text="QMK RGBLight (Underglow)"
+                                FontSize="16"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Effect" FontSize="12" VerticalAlignment="Center" />
+                                <ComboBox
+                                    x:Name="RgblightEffectCombo"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="RgblightEffectCombo_SelectionChanged" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="48" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Brightness" FontSize="12" VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="RgblightBrightnessSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="255"
+                                    ValueChanged="RgblightBrightnessSlider_ValueChanged" />
+                                <TextBlock
+                                    x:Name="RgblightBrightnessValue"
+                                    Grid.Column="2"
+                                    Text="0"
+                                    FontSize="12"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="48" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Speed" FontSize="12" VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="RgblightSpeedSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="255"
+                                    ValueChanged="RgblightSpeedSlider_ValueChanged" />
+                                <TextBlock
+                                    x:Name="RgblightSpeedValue"
+                                    Grid.Column="2"
+                                    Text="0"
+                                    FontSize="12"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Color" FontSize="12" VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="RgblightColorButton"
+                                    Grid.Column="1"
+                                    Width="120"
+                                    Height="36"
+                                    CornerRadius="6"
+                                    Padding="4"
+                                    Click="RgblightColorButton_Click">
+                                    <Border
+                                        x:Name="RgblightColorSwatch"
+                                        HorizontalAlignment="Stretch"
+                                        VerticalAlignment="Stretch"
+                                        CornerRadius="4"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- QMK Backlight card -->
+                    <Border
+                        x:Name="BacklightCard"
+                        Padding="20"
+                        CornerRadius="12"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                        <StackPanel Spacing="16">
+                            <TextBlock
+                                Text="QMK Backlight"
+                                FontSize="16"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="48" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Brightness" FontSize="12" VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="BacklightBrightnessSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="255"
+                                    ValueChanged="BacklightBrightnessSlider_ValueChanged" />
+                                <TextBlock
+                                    x:Name="BacklightBrightnessValue"
+                                    Grid.Column="2"
+                                    Text="0"
+                                    FontSize="12"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+
+                            <ToggleSwitch
+                                x:Name="BacklightBreathingToggle"
+                                Header="Breathing Effect"
+                                OnContent="On"
+                                OffContent="Off"
+                                Toggled="BacklightBreathingToggle_Toggled" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Footer save bar -->
+            <Border
+                Grid.Row="1"
+                Padding="12,10"
+                CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="Changes preview live on the keyboard. Click Save to keep them after unplugging."
+                        FontSize="12"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Border
+                        x:Name="SaveTooltipWrapper"
+                        Grid.Column="1"
+                        Background="Transparent">
+                        <Button
+                            x:Name="SaveButton"
+                            Content="Save Lighting"
+                            Style="{ThemeResource AccentButtonStyle}"
+                            Padding="16,6"
+                            Click="SaveButton_Click" />
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

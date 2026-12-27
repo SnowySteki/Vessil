@@ -124,6 +124,12 @@ public static class VialCoreClient
         byte[] entryJsonUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_lighting_json(ulong sessionId, byte[] updateJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_save_lighting_json(ulong sessionId);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_parse_keycode_json(byte[] exprUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -268,6 +274,15 @@ public static class VialCoreClient
                 sessionId,
                 idx,
                 ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+
+    public static LightingStateDto SetLighting(ulong sessionId, object update) =>
+        UnwrapEnvelope<LightingStateDto>(
+            TakeAndFreeString(vial_session_set_lighting_json(
+                sessionId,
+                ToUtf8NullTerminated(JsonSerializer.Serialize(update, JsonOptions)))));
+
+    public static bool SaveLighting(ulong sessionId) =>
+        UnwrapEnvelope<bool>(TakeAndFreeString(vial_session_save_lighting_json(sessionId)));
 
     public static KeycodeLabelDto ParseKeycode(string expression) =>
         UnwrapEnvelope<KeycodeLabelDto>(
@@ -886,4 +901,90 @@ public sealed class KeyboardSnapshotDto
 
     [JsonPropertyName("is_sideloaded")]
     public bool IsSideloaded { get; set; }
+
+    [JsonPropertyName("lighting")]
+    public LightingStateDto Lighting { get; set; } = new();
+}
+
+public sealed class LightingEffectInfoDto
+{
+    [JsonPropertyName("id")]
+    public ushort Id { get; set; }
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("uses_color")]
+    public bool UsesColor { get; set; }
+
+    public override string ToString() => Name;
+}
+
+public sealed class BacklightStateDto
+{
+    [JsonPropertyName("brightness")]
+    public byte Brightness { get; set; }
+
+    [JsonPropertyName("breathing")]
+    public bool Breathing { get; set; }
+}
+
+public sealed class RgblightStateDto
+{
+    [JsonPropertyName("brightness")]
+    public byte Brightness { get; set; }
+
+    [JsonPropertyName("effect")]
+    public byte Effect { get; set; }
+
+    [JsonPropertyName("speed")]
+    public byte Speed { get; set; }
+
+    [JsonPropertyName("hue")]
+    public byte Hue { get; set; }
+
+    [JsonPropertyName("sat")]
+    public byte Sat { get; set; }
+
+    [JsonPropertyName("effects")]
+    public List<LightingEffectInfoDto> Effects { get; set; } = [];
+}
+
+public sealed class VialRgbStateDto
+{
+    [JsonPropertyName("version")]
+    public ushort Version { get; set; }
+
+    [JsonPropertyName("maximum_brightness")]
+    public byte MaximumBrightness { get; set; }
+
+    [JsonPropertyName("mode")]
+    public ushort Mode { get; set; }
+
+    [JsonPropertyName("speed")]
+    public byte Speed { get; set; }
+
+    [JsonPropertyName("hue")]
+    public byte Hue { get; set; }
+
+    [JsonPropertyName("sat")]
+    public byte Sat { get; set; }
+
+    [JsonPropertyName("val")]
+    public byte Val { get; set; }
+
+    [JsonPropertyName("supported_effects")]
+    public List<LightingEffectInfoDto> SupportedEffects { get; set; } = [];
+}
+
+public sealed class LightingStateDto
+{
+    [JsonPropertyName("backlight")]
+    public BacklightStateDto? Backlight { get; set; }
+
+    [JsonPropertyName("rgblight")]
+    public RgblightStateDto? Rgblight { get; set; }
+
+    [JsonPropertyName("vialrgb")]
+    public VialRgbStateDto? VialRgb { get; set; }
 }
