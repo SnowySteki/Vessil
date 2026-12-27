@@ -73,14 +73,14 @@
         <Border
             Grid.Row="1"
             Margin="16,0,16,8"
-            Padding="12,8"
+            Padding="10,8"
             CornerRadius="8"
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1">
-            <Grid ColumnSpacing="8">
+            <Grid ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="6*" MinWidth="152" MaxWidth="240" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -99,14 +99,13 @@
                 <Border
                     Grid.Column="0"
                     Background="Transparent"
+                    HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
                     ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard">
                     <ComboBox
                         x:Name="DeviceComboBox"
-                        Width="212"
-                        MinWidth="200"
-                        MaxWidth="296"
                         Height="32"
+                        HorizontalAlignment="Stretch"
                         VerticalAlignment="Center"
                         SelectionChanged="DeviceComboBox_SelectionChanged"
                         DropDownClosed="ToolbarComboBox_DropDownClosed" />
@@ -150,7 +149,7 @@
                     Grid.Column="3"
                     Width="1"
                     Height="20"
-                    Margin="4,0"
+                    Margin="0"
                     VerticalAlignment="Center"
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
@@ -160,7 +159,7 @@
                     Grid.Column="4"
                     Content="Save .vil"
                     Height="32"
-                    Padding="12,0"
+                    Padding="10,0"
                     VerticalAlignment="Center"
                     Click="SaveVilButton_Click" />
 
@@ -173,7 +172,7 @@
                         x:Name="LoadVilButton"
                         Content="Load .vil"
                         Height="32"
-                        Padding="12,0"
+                        Padding="10,0"
                         VerticalAlignment="Center"
                         Click="LoadVilButton_Click" />
                 </Border>
@@ -183,7 +182,7 @@
                     Grid.Column="6"
                     Content="Sideload JSON"
                     Height="32"
-                    Padding="12,0"
+                    Padding="10,0"
                     VerticalAlignment="Center"
                     ToolTipService.ToolTip="Load a local VIA .json keyboard layout for the selected device (or Virtual Test Keyboard)."
                     Click="SideloadJsonButton_Click" />
@@ -215,7 +214,7 @@
                         x:Name="LockActionButton"
                         Content="Locked · Unlock"
                         Height="32"
-                        Padding="12,0"
+                        Padding="10,0"
                         VerticalAlignment="Center"
                         Click="LockActionButton_Click" />
                 </Border>
@@ -224,7 +223,7 @@
                     Grid.Column="10"
                     Width="1"
                     Height="20"
-                    Margin="4,0"
+                    Margin="0"
                     VerticalAlignment="Center"
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
@@ -232,7 +231,7 @@
                 <ComboBox
                     x:Name="ThemeComboBox"
                     Grid.Column="11"
-                    Width="96"
+                    Width="92"
                     Height="32"
                     VerticalAlignment="Center"
                     SelectedIndex="0"

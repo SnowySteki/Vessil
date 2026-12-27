@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     // Window sizes in device-independent pixels (DIPs), scaled by the monitor's DPI.
     private const int DefaultWidthDip = 1360;
     private const int DefaultHeightDip = 900;
-    private const int MinWidthDip = 1120;
+    private const int MinWidthDip = 1140;
     private const int MinHeightDip = 720;
     private const uint MonitorDefaultToNearest = 2;
     private const int MdtEffectiveDpi = 0;
