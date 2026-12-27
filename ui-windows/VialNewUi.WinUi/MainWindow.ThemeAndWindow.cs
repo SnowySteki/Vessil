@@ -190,14 +190,14 @@ public sealed partial class MainWindow
             await Task.Delay(150);
 
             // Verify Matrix Tester enables and cleanly disables keyboard UI isolation.
-            TabMatrixTester.IsChecked = true;
+            MainTabs.SelectedItem = TabMatrixTester;
             await Task.Delay(150);
             if (!IsMatrixInputSuppressed || AccessKeyManager.AreKeyTipsEnabled)
             {
                 throw new InvalidOperationException("Matrix Tester keyboard isolation did not activate.");
             }
 
-            TabKeymap.IsChecked = true;
+            MainTabs.SelectedItem = TabKeymap;
             await Task.Delay(100);
             if (IsMatrixInputSuppressed || !AccessKeyManager.AreKeyTipsEnabled)
             {

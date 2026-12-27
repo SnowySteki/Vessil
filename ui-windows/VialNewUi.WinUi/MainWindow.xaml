@@ -263,39 +263,40 @@
             </Grid>
         </Border>
 
-        <!-- Main navigation tabs (native Windows 11 full-width tab strip) -->
-        <Border
-            x:Name="MainTabsBar"
+        <!-- Main navigation tabs (native WinUI 3 TabView) -->
+        <TabView
+            x:Name="MainTabs"
             Grid.Row="2"
             Margin="16,0,16,8"
-            Padding="4,4,4,0"
-            CornerRadius="8,8,0,0"
-            Background="{ThemeResource TabRailBackgroundBrush}"
-            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-            BorderThickness="0,0,0,1">
-            <Grid x:Name="MainTabs" ColumnSpacing="2">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <RadioButton x:Name="TabKeymap" Grid.Column="0" Content="Keymap" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" IsChecked="True" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabMacros" Grid.Column="1" Content="Macros" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabLighting" Grid.Column="2" Content="Lighting" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabTapDance" Grid.Column="3" Content="Tap Dance" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabCombos" Grid.Column="4" Content="Combos" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabKeyOverrides" Grid.Column="5" Content="Key Overrides" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabAltRepeatKey" Grid.Column="6" Content="Alt Repeat" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabQmkSettings" Grid.Column="7" Content="QMK Settings" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-                <RadioButton x:Name="TabMatrixTester" Grid.Column="8" Content="Matrix Tester" GroupName="MainTabs" Style="{StaticResource MainNavTabStyle}" Checked="MainTab_Checked" />
-            </Grid>
-        </Border>
+            SelectedIndex="0"
+            IsAddTabButtonVisible="False"
+            CanDragTabs="False"
+            CanReorderTabs="False"
+            AllowDropTabs="False"
+            TabWidthMode="Equal"
+            SelectionChanged="MainTabs_SelectionChanged">
+            <TabView.Resources>
+                <Thickness x:Key="TabViewHeaderPadding">0,0,0,0</Thickness>
+                <x:Double x:Key="TabViewItemMinWidth">80</x:Double>
+                <x:Double x:Key="TabViewItemMaxWidth">600</x:Double>
+                <DataTemplate x:Key="MainTabHeaderTemplate">
+                    <TextBlock
+                        Text="{Binding}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+            </TabView.Resources>
+            <TabViewItem x:Name="TabKeymap" Header="Keymap" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabMacros" Header="Macros" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabLighting" Header="Lighting" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabTapDance" Header="Tap Dance" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabCombos" Header="Combos" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabKeyOverrides" Header="Key Overrides" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabAltRepeatKey" Header="Alt Repeat" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabQmkSettings" Header="QMK Settings" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+            <TabViewItem x:Name="TabMatrixTester" Header="Matrix Tester" IsClosable="False" HeaderTemplate="{StaticResource MainTabHeaderTemplate}" />
+        </TabView>
 
         <!-- Non-obscuring live unlock banner so highlighted unlock_keys stay visible on canvas -->
         <Border
