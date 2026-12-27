@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+
 namespace VialNewUi.WinUi.Native;
 
 /// <summary>
@@ -43,6 +45,9 @@ public static class VialCoreClient
     private static extern IntPtr vial_open_device_sideload_json(byte[] devicePathUtf8, byte[] jsonPathUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_read_only_json(ulong sessionId, byte readOnly);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_close_session_json(ulong sessionId);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -71,6 +76,9 @@ public static class VialCoreClient
     private static extern IntPtr vial_session_set_layout_options_json(ulong sessionId, uint value);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr vial_session_set_layout_option_values_json(ulong sessionId, byte[] valuesJsonUtf8);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_session_unlock_start_json(ulong sessionId);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -88,15 +96,6 @@ public static class VialCoreClient
         byte row,
         byte col,
         byte pressed);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    private static extern IntPtr vial_keycode_catalog_json(byte layerCount);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    private static extern IntPtr vial_keycode_catalog_for_keyboard_json(
-        byte layerCount,
-        byte macroCount,
-        uint vialProtocol);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_keycode_catalog_full_json(
@@ -145,13 +144,14 @@ public static class VialCoreClient
     private static extern IntPtr vial_session_reset_qmk_settings_json(ulong sessionId);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    private static extern IntPtr vial_parse_keycode_json(byte[] exprUtf8);
-
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_parse_keycode_for_protocol_json(byte[] exprUtf8, uint vialProtocol);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    private static extern IntPtr vial_session_measure_macros_json(ulong sessionId, byte[] macrosJsonUtf8);
+    private static extern IntPtr vial_measure_macros_json(
+        byte macroCount,
+        ushort macroMemory,
+        uint macroProtocol,
+        byte[] macrosJsonUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern IntPtr vial_session_set_macros_json(ulong sessionId, byte[] macrosJsonUtf8);
@@ -160,8 +160,9 @@ public static class VialCoreClient
     private static extern IntPtr vial_session_reload_macros_json(ulong sessionId);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    private static extern IntPtr vial_session_optimize_macro_events_json(
-        ulong sessionId,
+    private static extern IntPtr vial_optimize_macro_events_json(
+        uint keycodeProtocol,
+        uint macroProtocol,
         byte[] eventsJsonUtf8,
         byte includeDelays);
 
@@ -220,6 +221,10 @@ public static class VialCoreClient
                 ToUtf8NullTerminated(jsonPath))));
     }
 
+    public static bool SetReadOnly(ulong sessionId, bool readOnly) =>
+        UnwrapEnvelope<bool>(
+            TakeAndFreeString(vial_session_set_read_only_json(sessionId, readOnly ? (byte)1 : (byte)0)));
+
     public static bool CloseSession(ulong sessionId) =>
         UnwrapEnvelope<bool>(TakeAndFreeString(vial_close_session_json(sessionId)));
 
@@ -245,6 +250,16 @@ public static class VialCoreClient
     public static uint SetLayoutOptions(ulong sessionId, uint value) =>
         UnwrapEnvelope<uint>(TakeAndFreeString(vial_session_set_layout_options_json(sessionId, value)));
 
+    public static uint SetLayoutOptionValues(ulong sessionId, List<uint> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        string payload = JsonSerializer.Serialize(values, JsonOptions);
+        return UnwrapEnvelope<uint>(
+            TakeAndFreeString(vial_session_set_layout_option_values_json(
+                sessionId,
+                ToUtf8NullTerminated(payload))));
+    }
+
     public static UnlockPollResultDto UnlockStart(ulong sessionId) =>
         UnwrapEnvelope<UnlockPollResultDto>(TakeAndFreeString(vial_session_unlock_start_json(sessionId)));
 
@@ -261,16 +276,6 @@ public static class VialCoreClient
         UnwrapEnvelope<bool>(
             TakeAndFreeString(vial_session_mock_set_matrix_key_json(sessionId, row, col, pressed ? (byte)1 : (byte)0)));
 
-    public static List<KeycodeCategoryDto> GetKeycodeCatalog(byte layerCount) =>
-        UnwrapEnvelope<List<KeycodeCategoryDto>>(TakeAndFreeString(vial_keycode_catalog_json(layerCount)));
-
-    public static List<KeycodeCategoryDto> GetKeycodeCatalogForKeyboard(
-        byte layerCount,
-        byte macroCount,
-        uint vialProtocol) =>
-        UnwrapEnvelope<List<KeycodeCategoryDto>>(
-            TakeAndFreeString(vial_keycode_catalog_for_keyboard_json(layerCount, macroCount, vialProtocol)));
-
     public static List<KeycodeCategoryDto> GetKeycodeCatalogFull(
         byte layerCount,
         byte macroCount,
@@ -279,39 +284,54 @@ public static class VialCoreClient
         UnwrapEnvelope<List<KeycodeCategoryDto>>(
             TakeAndFreeString(vial_keycode_catalog_full_json(layerCount, macroCount, tapDanceCount, vialProtocol)));
 
-    public static TapDanceEntryDto SetTapDance(ulong sessionId, byte idx, TapDanceEntryDto entry) =>
-        UnwrapEnvelope<TapDanceEntryDto>(
+    public static TapDanceEntryDto SetTapDance(ulong sessionId, byte idx, TapDanceEntryDto entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return UnwrapEnvelope<TapDanceEntryDto>(
             TakeAndFreeString(vial_session_set_tap_dance_json(
                 sessionId,
                 idx,
                 ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+    }
 
-    public static ComboEntryDto SetCombo(ulong sessionId, byte idx, ComboEntryDto entry) =>
-        UnwrapEnvelope<ComboEntryDto>(
+    public static ComboEntryDto SetCombo(ulong sessionId, byte idx, ComboEntryDto entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return UnwrapEnvelope<ComboEntryDto>(
             TakeAndFreeString(vial_session_set_combo_json(
                 sessionId,
                 idx,
                 ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+    }
 
-    public static KeyOverrideEntryDto SetKeyOverride(ulong sessionId, byte idx, KeyOverrideEntryDto entry) =>
-        UnwrapEnvelope<KeyOverrideEntryDto>(
+    public static KeyOverrideEntryDto SetKeyOverride(ulong sessionId, byte idx, KeyOverrideEntryDto entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return UnwrapEnvelope<KeyOverrideEntryDto>(
             TakeAndFreeString(vial_session_set_key_override_json(
                 sessionId,
                 idx,
                 ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+    }
 
-    public static AltRepeatKeyEntryDto SetAltRepeatKey(ulong sessionId, byte idx, AltRepeatKeyEntryDto entry) =>
-        UnwrapEnvelope<AltRepeatKeyEntryDto>(
+    public static AltRepeatKeyEntryDto SetAltRepeatKey(ulong sessionId, byte idx, AltRepeatKeyEntryDto entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return UnwrapEnvelope<AltRepeatKeyEntryDto>(
             TakeAndFreeString(vial_session_set_alt_repeat_key_json(
                 sessionId,
                 idx,
                 ToUtf8NullTerminated(JsonSerializer.Serialize(entry, JsonOptions)))));
+    }
 
-    public static LightingStateDto SetLighting(ulong sessionId, object update) =>
-        UnwrapEnvelope<LightingStateDto>(
+    public static LightingStateDto SetLighting(ulong sessionId, LightingUpdateDto update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        return UnwrapEnvelope<LightingStateDto>(
             TakeAndFreeString(vial_session_set_lighting_json(
                 sessionId,
                 ToUtf8NullTerminated(JsonSerializer.Serialize(update, JsonOptions)))));
+    }
 
     public static bool SaveLighting(ulong sessionId) =>
         UnwrapEnvelope<bool>(TakeAndFreeString(vial_session_save_lighting_json(sessionId)));
@@ -325,25 +345,31 @@ public static class VialCoreClient
     public static Dictionary<string, uint> ResetQmkSettings(ulong sessionId) =>
         UnwrapEnvelope<Dictionary<string, uint>>(TakeAndFreeString(vial_session_reset_qmk_settings_json(sessionId)));
 
-    public static KeycodeLabelDto ParseKeycode(string expression) =>
-        UnwrapEnvelope<KeycodeLabelDto>(
-            TakeAndFreeString(vial_parse_keycode_json(ToUtf8NullTerminated(expression ?? string.Empty))));
-
     public static KeycodeLabelDto ParseKeycodeForProtocol(string expression, uint vialProtocol) =>
         UnwrapEnvelope<KeycodeLabelDto>(
             TakeAndFreeString(vial_parse_keycode_for_protocol_json(
                 ToUtf8NullTerminated(expression ?? string.Empty),
                 vialProtocol)));
 
-    public static MacroMeasureResultDto MeasureMacros(ulong sessionId, List<List<MacroActionDto>> macros)
+    public static MacroMeasureResultDto MeasureMacros(
+        byte macroCount,
+        ushort macroMemory,
+        uint macroProtocol,
+        List<List<MacroActionDto>> macros)
     {
+        ArgumentNullException.ThrowIfNull(macros);
         string payload = JsonSerializer.Serialize(macros, JsonOptions);
         return UnwrapEnvelope<MacroMeasureResultDto>(
-            TakeAndFreeString(vial_session_measure_macros_json(sessionId, ToUtf8NullTerminated(payload))));
+            TakeAndFreeString(vial_measure_macros_json(
+                macroCount,
+                macroMemory,
+                macroProtocol,
+                ToUtf8NullTerminated(payload))));
     }
 
     public static MacroSaveResultDto SetMacros(ulong sessionId, List<List<MacroActionDto>> macros)
     {
+        ArgumentNullException.ThrowIfNull(macros);
         string payload = JsonSerializer.Serialize(macros, JsonOptions);
         return UnwrapEnvelope<MacroSaveResultDto>(
             TakeAndFreeString(vial_session_set_macros_json(sessionId, ToUtf8NullTerminated(payload))));
@@ -354,14 +380,17 @@ public static class VialCoreClient
             TakeAndFreeString(vial_session_reload_macros_json(sessionId)));
 
     public static List<MacroActionDto> OptimizeMacroEvents(
-        ulong sessionId,
+        uint keycodeProtocol,
+        uint macroProtocol,
         List<RecordedKeyEventDto> events,
         bool includeDelays)
     {
+        ArgumentNullException.ThrowIfNull(events);
         string payload = JsonSerializer.Serialize(events, JsonOptions);
         return UnwrapEnvelope<List<MacroActionDto>>(
-            TakeAndFreeString(vial_session_optimize_macro_events_json(
-                sessionId,
+            TakeAndFreeString(vial_optimize_macro_events_json(
+                keycodeProtocol,
+                macroProtocol,
                 ToUtf8NullTerminated(payload),
                 includeDelays ? (byte)1 : (byte)0)));
     }
@@ -383,7 +412,17 @@ public static class VialCoreClient
                 ignoreUid ? (byte)1 : (byte)0)));
     }
 
-    private static byte[] ToUtf8NullTerminated(string text) => Encoding.UTF8.GetBytes(text + "\0");
+    private static byte[] ToUtf8NullTerminated(string text)
+    {
+        if (text.Contains('\0'))
+        {
+            throw new ArgumentException("FFI string argument cannot contain interior NUL characters.", nameof(text));
+        }
+        int byteCount = Encoding.UTF8.GetByteCount(text);
+        byte[] buffer = new byte[byteCount + 1];
+        Encoding.UTF8.GetBytes(text, 0, text.Length, buffer, 0);
+        return buffer;
+    }
 
     private static string TakeAndFreeString(IntPtr ptr)
     {
@@ -405,33 +444,47 @@ public static class VialCoreClient
 
     private static T UnwrapEnvelope<T>(string json)
     {
-        FfiEnvelope<T>? envelope = JsonSerializer.Deserialize<FfiEnvelope<T>>(json, JsonOptions);
-        if (envelope is null)
+        JsonDocument doc;
+        try
         {
-            throw new InvalidOperationException("Could not parse JSON reply from vial_core.");
+            doc = JsonDocument.Parse(json);
         }
-        if (!envelope.Ok)
+        catch (JsonException ex)
         {
-            throw new InvalidOperationException(envelope.Error ?? "Unknown error from vial_core.");
+            throw new InvalidOperationException($"Could not parse JSON reply from vial_core: {ex.Message}", ex);
         }
-        if (envelope.Data is null)
+
+        using (doc)
         {
-            throw new InvalidOperationException("vial_core reported success without data.");
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException("vial_core returned a non-object JSON envelope.");
+            }
+            if (!root.TryGetProperty("ok", out JsonElement okElem) || okElem.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw new InvalidOperationException("vial_core JSON envelope is missing boolean 'ok'.");
+            }
+            if (!okElem.GetBoolean())
+            {
+                string errorMsg = root.TryGetProperty("error", out JsonElement errElem) && errElem.ValueKind == JsonValueKind.String
+                    ? errElem.GetString() ?? "Unknown error from vial_core."
+                    : "Unknown error from vial_core.";
+                throw new InvalidOperationException(errorMsg);
+            }
+            if (!root.TryGetProperty("data", out JsonElement dataElem) || dataElem.ValueKind == JsonValueKind.Null)
+            {
+                throw new InvalidOperationException("vial_core reported success without data.");
+            }
+
+            T? result = dataElem.Deserialize<T>(JsonOptions);
+            if (result is null)
+            {
+                throw new InvalidOperationException("Could not deserialize data payload from vial_core.");
+            }
+            return result;
         }
-        return envelope.Data;
     }
-}
-
-public sealed class FfiEnvelope<T>
-{
-    [JsonPropertyName("ok")]
-    public bool Ok { get; set; }
-
-    [JsonPropertyName("data")]
-    public T? Data { get; set; }
-
-    [JsonPropertyName("error")]
-    public string? Error { get; set; }
 }
 
 public sealed class SessionOpenResultDto
@@ -439,8 +492,76 @@ public sealed class SessionOpenResultDto
     [JsonPropertyName("session_id")]
     public ulong SessionId { get; set; }
 
+    [JsonPropertyName("read_only")]
+    public bool ReadOnly { get; set; }
+
     [JsonPropertyName("snapshot")]
     public KeyboardSnapshotDto Snapshot { get; set; } = new();
+}
+
+/// <summary>
+/// Strongly typed lighting update sent to <c>vial_session_set_lighting_json</c>.
+/// Matches Rust's tagged <c>LightingUpdate</c> enum.
+/// </summary>
+public sealed class LightingUpdateDto
+{
+    [JsonPropertyName("type")]
+    public string Type { get; init; } = string.Empty;
+
+    [JsonPropertyName("value")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte? Value { get; init; }
+
+    [JsonPropertyName("enabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Enabled { get; init; }
+
+    [JsonPropertyName("effect")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte? Effect { get; init; }
+
+    [JsonPropertyName("mode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ushort? Mode { get; init; }
+
+    [JsonPropertyName("hue")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte? Hue { get; init; }
+
+    [JsonPropertyName("sat")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte? Sat { get; init; }
+
+    [JsonPropertyName("val")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte? Val { get; init; }
+
+    public static LightingUpdateDto BacklightBrightness(byte value) =>
+        new() { Type = "backlight_brightness", Value = value };
+
+    public static LightingUpdateDto BacklightBreathing(bool enabled) =>
+        new() { Type = "backlight_breathing", Enabled = enabled };
+
+    public static LightingUpdateDto RgblightBrightness(byte value) =>
+        new() { Type = "rgblight_brightness", Value = value };
+
+    public static LightingUpdateDto RgblightEffect(byte effect) =>
+        new() { Type = "rgblight_effect", Effect = effect };
+
+    public static LightingUpdateDto RgblightSpeed(byte value) =>
+        new() { Type = "rgblight_speed", Value = value };
+
+    public static LightingUpdateDto RgblightColor(byte hue, byte sat, byte val) =>
+        new() { Type = "rgblight_color", Hue = hue, Sat = sat, Val = val };
+
+    public static LightingUpdateDto VialRgbMode(ushort mode) =>
+        new() { Type = "vial_rgb_mode", Mode = mode };
+
+    public static LightingUpdateDto VialRgbSpeed(byte value) =>
+        new() { Type = "vial_rgb_speed", Value = value };
+
+    public static LightingUpdateDto VialRgbColor(byte hue, byte sat, byte val) =>
+        new() { Type = "vial_rgb_color", Hue = hue, Sat = sat, Val = val };
 }
 
 public sealed class UnlockPollResultDto
@@ -776,7 +897,13 @@ public sealed class KeycodeLabelDto
     [JsonPropertyName("label")]
     public string Label { get; set; } = string.Empty;
 
+    [JsonPropertyName("mac_label")]
+    public string? MacLabel { get; set; }
+
     public string DisplayText => string.IsNullOrEmpty(Label) ? string.Empty : Label;
+
+    public string GetDisplayLabel(bool useMacLabels) =>
+        useMacLabels && !string.IsNullOrEmpty(MacLabel) ? MacLabel : DisplayText;
 }
 
 public sealed class LayoutOptionDto
@@ -895,6 +1022,9 @@ public sealed class KeyboardSnapshotDto
     [JsonPropertyName("layout_options_value")]
     public uint? LayoutOptionsValue { get; set; }
 
+    [JsonPropertyName("layout_option_values")]
+    public List<uint> LayoutOptionValues { get; set; } = [];
+
     [JsonPropertyName("layout_options")]
     public List<LayoutOptionDto> LayoutOptions { get; set; } = [];
 
@@ -945,6 +1075,21 @@ public sealed class KeyboardSnapshotDto
 
     [JsonPropertyName("is_sideloaded")]
     public bool IsSideloaded { get; set; }
+
+    [JsonPropertyName("effective_keycode_protocol")]
+    public uint EffectiveKeycodeProtocol { get; set; }
+
+    [JsonPropertyName("effective_macro_protocol")]
+    public uint EffectiveMacroProtocol { get; set; }
+
+    [JsonPropertyName("macro_supports_delays")]
+    public bool MacroSupportsDelays { get; set; }
+
+    [JsonPropertyName("macro_supports_ext_keycodes")]
+    public bool MacroSupportsExtKeycodes { get; set; }
+
+    [JsonPropertyName("read_only")]
+    public bool ReadOnly { get; set; }
 
     [JsonPropertyName("lighting")]
     public LightingStateDto Lighting { get; set; } = new();

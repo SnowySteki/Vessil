@@ -169,7 +169,7 @@ public sealed partial class LightingEditorControl : UserControl
                 : "Turn off Read-Only Safety to change or save lighting settings.");
     }
 
-    private async Task ApplyUpdateAsync(object payload, string label)
+    private async Task ApplyUpdateAsync(LightingUpdateDto payload, string label)
     {
         if (_suppressEvents || !_sessionId.HasValue || _sessionLock is null || _isReadOnly)
         {
@@ -205,7 +205,7 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(new { type = "vial_rgb_mode", mode = ef.Id }, $"VialRGB effect ({ef.Name})");
+        await ApplyUpdateAsync(LightingUpdateDto.VialRgbMode(ef.Id), $"VialRGB effect ({ef.Name})");
     }
 
     private async void VialRgbBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -218,7 +218,7 @@ public sealed partial class LightingEditorControl : UserControl
         }
         _lighting.VialRgb.Val = val;
         await ApplyUpdateAsync(
-            new { type = "vial_rgb_color", hue = _lighting.VialRgb.Hue, sat = _lighting.VialRgb.Sat, val },
+            LightingUpdateDto.VialRgbColor(_lighting.VialRgb.Hue, _lighting.VialRgb.Sat, val),
             "VialRGB brightness");
     }
 
@@ -230,7 +230,7 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(new { type = "vial_rgb_speed", value = val }, "VialRGB speed");
+        await ApplyUpdateAsync(LightingUpdateDto.VialRgbSpeed(val), "VialRGB speed");
     }
 
     private async void VialRgbColorButton_Click(object sender, RoutedEventArgs e)
@@ -246,7 +246,7 @@ public sealed partial class LightingEditorControl : UserControl
         }
         (byte h, byte s, _) = ColorToHsv255(picked.Value);
         VialRgbColorSwatch.Background = new SolidColorBrush(Hsv255ToColor(h, s, 255));
-        await ApplyUpdateAsync(new { type = "vial_rgb_color", hue = h, sat = s, val = vrgb.Val }, "VialRGB color");
+        await ApplyUpdateAsync(LightingUpdateDto.VialRgbColor(h, s, vrgb.Val), "VialRGB color");
     }
 
     private async void RgblightEffectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -255,7 +255,7 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(new { type = "rgblight_effect", effect = (byte)ef.Id }, $"RGBLight effect ({ef.Name})");
+        await ApplyUpdateAsync(LightingUpdateDto.RgblightEffect((byte)ef.Id), $"RGBLight effect ({ef.Name})");
     }
 
     private async void RgblightBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -266,7 +266,7 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(new { type = "rgblight_brightness", value = val }, "RGBLight brightness");
+        await ApplyUpdateAsync(LightingUpdateDto.RgblightBrightness(val), "RGBLight brightness");
     }
 
     private async void RgblightSpeedSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -277,7 +277,7 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(new { type = "rgblight_speed", value = val }, "RGBLight speed");
+        await ApplyUpdateAsync(LightingUpdateDto.RgblightSpeed(val), "RGBLight speed");
     }
 
     private async void RgblightColorButton_Click(object sender, RoutedEventArgs e)
@@ -293,7 +293,7 @@ public sealed partial class LightingEditorControl : UserControl
         }
         (byte h, byte s, _) = ColorToHsv255(picked.Value);
         RgblightColorSwatch.Background = new SolidColorBrush(Hsv255ToColor(h, s, 255));
-        await ApplyUpdateAsync(new { type = "rgblight_color", hue = h, sat = s, val = rgb.Brightness }, "RGBLight color");
+        await ApplyUpdateAsync(LightingUpdateDto.RgblightColor(h, s, rgb.Brightness), "RGBLight color");
     }
 
     private async void BacklightBrightnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -304,7 +304,7 @@ public sealed partial class LightingEditorControl : UserControl
         {
             return;
         }
-        await ApplyUpdateAsync(new { type = "backlight_brightness", value = val }, "backlight brightness");
+        await ApplyUpdateAsync(LightingUpdateDto.BacklightBrightness(val), "backlight brightness");
     }
 
     private async void BacklightBreathingToggle_Toggled(object sender, RoutedEventArgs e)
@@ -314,7 +314,7 @@ public sealed partial class LightingEditorControl : UserControl
             return;
         }
         await ApplyUpdateAsync(
-            new { type = "backlight_breathing", enabled = BacklightBreathingToggle.IsOn },
+            LightingUpdateDto.BacklightBreathing(BacklightBreathingToggle.IsOn),
             "backlight breathing");
     }
 

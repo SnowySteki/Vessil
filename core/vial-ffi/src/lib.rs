@@ -11,18 +11,22 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use vial_core::{
-    apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog,
-    keycode_catalog_for_keyboard, keycode_catalog_full, list_vial_devices, load_sideload_json_file,
-    load_vil_file, optimize_recorded_events, parse_keycode, parse_keycode_for_protocol,
-    qmk_settings_schema, save_vil_file_atomic, AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry,
-    KeyboardSnapshot, LightingState, LightingUpdate, MacroAction, MacroMeasureResult,
-    MacroSaveResult, MockVialKeyboard, RealHidTransport, RecordedKeyEvent, RestoreSummary,
-    TapDanceEntry, VialError, VialKeyboard,
+    apply_vil_backup, decode_keycode_for_protocol, inspect_keyboard, keycode_catalog_full,
+    list_vial_devices, load_sideload_json_file, load_vil_file, measure_macros,
+    optimize_recorded_events, parse_keycode_for_protocol, qmk_settings_schema,
+    save_vil_file_atomic, AltRepeatKeyEntry, ComboEntry, KeyOverrideEntry, KeyboardSnapshot,
+    LightingState, LightingUpdate, MacroAction, MacroSaveResult, MockVialKeyboard,
+    RealHidTransport, RecordedKeyEvent, RestoreSummary, TapDanceEntry, VialError, VialKeyboard,
 };
+
+/// Input byte caps enforced at the C ABI boundary before allocating or parsing.
+const MAX_EXPR_BYTES: usize = 1024;
+const MAX_PATH_BYTES: usize = 4096;
+const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize)]
 struct FfiResponse<T: Serialize> {
@@ -36,6 +40,7 @@ struct FfiResponse<T: Serialize> {
 #[derive(Serialize)]
 struct SessionOpenResult {
     session_id: u64,
+    read_only: bool,
     snapshot: KeyboardSnapshot,
 }
 
@@ -84,6 +89,20 @@ impl Session {
         }
     }
 
+    fn set_read_only(&mut self, read_only: bool) {
+        match self {
+            Session::Mock(kb) => kb.set_read_only(read_only),
+            Session::Real(kb) => kb.set_read_only(read_only),
+        }
+    }
+
+    fn set_layout_option_values(&mut self, values: &[u32]) -> Result<u32, VialError> {
+        match self {
+            Session::Mock(kb) => kb.set_layout_option_values(values),
+            Session::Real(kb) => kb.set_layout_option_values(values),
+        }
+    }
+
     fn set_layout_options(&mut self, value: u32) -> Result<u32, VialError> {
         match self {
             Session::Mock(kb) => kb.set_layout_options(value),
@@ -116,13 +135,6 @@ impl Session {
         match self {
             Session::Mock(kb) => kb.poll_matrix(),
             Session::Real(kb) => kb.poll_matrix(),
-        }
-    }
-
-    fn measure_macros(&self, macros: &[Vec<MacroAction>]) -> Result<MacroMeasureResult, VialError> {
-        match self {
-            Session::Mock(kb) => kb.measure_macros(macros),
-            Session::Real(kb) => kb.measure_macros(macros),
         }
     }
 
@@ -204,15 +216,14 @@ impl Session {
         }
     }
 
-    fn save_vil(&self, path: &Path) -> Result<(), VialError> {
-        save_vil_file_atomic(self.snapshot(), path)
-    }
-
-    fn load_vil(&mut self, path: &Path, ignore_uid: bool) -> Result<LoadVilResult, VialError> {
-        let backup = load_vil_file(path)?;
+    fn apply_vil_backup_parsed(
+        &mut self,
+        backup: &vial_core::VilBackup,
+        ignore_uid: bool,
+    ) -> Result<LoadVilResult, VialError> {
         let summary = match self {
-            Session::Mock(kb) => apply_vil_backup(kb, &backup, ignore_uid)?,
-            Session::Real(kb) => apply_vil_backup(kb, &backup, ignore_uid)?,
+            Session::Mock(kb) => apply_vil_backup(kb, backup, ignore_uid)?,
+            Session::Real(kb) => apply_vil_backup(kb, backup, ignore_uid)?,
         };
         Ok(LoadVilResult {
             summary,
@@ -223,13 +234,15 @@ impl Session {
 
 struct SessionRegistry {
     next_id: u64,
-    sessions: HashMap<u64, Session>,
+    close_all_epoch: u64,
+    sessions: HashMap<u64, Arc<Mutex<Session>>>,
 }
 
 impl SessionRegistry {
     fn new() -> Self {
         Self {
             next_id: 1,
+            close_all_epoch: 0,
             sessions: HashMap::new(),
         }
     }
@@ -237,8 +250,12 @@ impl SessionRegistry {
     fn insert(&mut self, session: Session) -> u64 {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        self.sessions.insert(id, session);
+        self.sessions.insert(id, Arc::new(Mutex::new(session)));
         id
+    }
+
+    fn epoch(&self) -> u64 {
+        self.close_all_epoch
     }
 }
 
@@ -247,26 +264,72 @@ fn registry() -> &'static Mutex<SessionRegistry> {
     REGISTRY.get_or_init(|| Mutex::new(SessionRegistry::new()))
 }
 
+fn current_close_epoch() -> u64 {
+    registry().lock().unwrap_or_else(|e| e.into_inner()).epoch()
+}
+
+fn register_session_if_current(
+    open_epoch: u64,
+    session: Session,
+) -> Result<(u64, bool, KeyboardSnapshot), VialError> {
+    let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+    if reg.epoch() != open_epoch {
+        // A close-all ran while this device was opening; drop immediately to release its HID handle.
+        drop(session);
+        return Err(VialError::DeviceNotFound(
+            "Session open cancelled because app is closing".into(),
+        ));
+    }
+    let snapshot = session.snapshot().clone();
+    let read_only = snapshot.read_only;
+    let session_id = reg.insert(session);
+    Ok((session_id, read_only, snapshot))
+}
+
+/// Runs `f` on one session while holding only that session's mutex (never the global registry).
 fn with_session<T, F>(session_id: u64, f: F) -> Result<T, VialError>
 where
     F: FnOnce(&mut Session) -> Result<T, VialError>,
 {
-    let mut reg = registry()
-        .lock()
-        .map_err(|_| VialError::Protocol("Session registry lock was poisoned".into()))?;
-    let session = reg
-        .sessions
-        .get_mut(&session_id)
-        .ok_or_else(|| VialError::DeviceNotFound(format!("Session {session_id} is not open")))?;
-    f(session)
+    let handle = {
+        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| VialError::DeviceNotFound(format!("Session {session_id} is not open")))?
+    };
+
+    let result = match handle.lock() {
+        Ok(mut guard) => f(&mut guard),
+        Err(_) => {
+            // Remove only the poisoned session so its HID handle closes and other sessions keep working.
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            reg.sessions.remove(&session_id);
+            Err(VialError::Protocol(format!(
+                "Session {session_id} encountered an unexpected error and was closed. Please reconnect."
+            )))
+        }
+    };
+    result
 }
 
-unsafe fn read_c_str(ptr: *const c_char, name: &str) -> Result<String, VialError> {
+unsafe fn read_c_str(
+    ptr: *const c_char,
+    name: &str,
+    max_bytes: usize,
+) -> Result<String, VialError> {
     if ptr.is_null() {
         return Err(VialError::Protocol(format!("{name} pointer was null")));
     }
-    CStr::from_ptr(ptr)
-        .to_str()
+    let c_str = CStr::from_ptr(ptr);
+    let bytes = c_str.to_bytes();
+    if bytes.len() > max_bytes {
+        return Err(VialError::Protocol(format!(
+            "{name} exceeds safety limit ({} bytes, max {max_bytes})",
+            bytes.len()
+        )));
+    }
+    std::str::from_utf8(bytes)
         .map(str::to_string)
         .map_err(|_| VialError::Protocol(format!("{name} was not valid UTF-8")))
 }
@@ -277,9 +340,10 @@ fn ok_json<T: Serialize>(value: T) -> *mut c_char {
         data: Some(value),
         error: None,
     };
-    let text = serde_json::to_string(&envelope)
-        .unwrap_or_else(|e| format!(r#"{{"ok":false,"error":"JSON serialization failed: {e}"}}"#));
-    to_c_string(text)
+    match serde_json::to_string(&envelope) {
+        Ok(text) => to_c_string(text),
+        Err(e) => err_json(format!("JSON serialization failed: {e}")),
+    }
 }
 
 fn err_json(msg: impl Into<String>) -> *mut c_char {
@@ -345,7 +409,7 @@ pub extern "C" fn vial_inspect_mock_json() -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn vial_inspect_device_by_path_json(path: *const c_char) -> *mut c_char {
     guarded(|| {
-        let path_str = match read_c_str(path, "Device path") {
+        let path_str = match read_c_str(path, "Device path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -360,35 +424,36 @@ pub unsafe extern "C" fn vial_inspect_device_by_path_json(path: *const c_char) -
     })
 }
 
-/// Opens a stateful session for the built-in virtual keyboard.
+/// Opens a stateful session for the built-in virtual keyboard (editing enabled by default).
 #[no_mangle]
 pub extern "C" fn vial_open_mock_json() -> *mut c_char {
     guarded(|| {
+        let open_epoch = current_close_epoch();
         let kb = match VialKeyboard::open(MockVialKeyboard::new()) {
             Ok(k) => k,
             Err(e) => return err_json(e.to_string()),
         };
-        let snapshot = kb.snapshot().clone();
-        let mut reg = match registry().lock() {
-            Ok(r) => r,
-            Err(_) => return err_json("Session registry lock was poisoned"),
-        };
-        let session_id = reg.insert(Session::Mock(Box::new(kb)));
-        ok_json(SessionOpenResult {
-            session_id,
-            snapshot,
-        })
+        match register_session_if_current(open_epoch, Session::Mock(Box::new(kb))) {
+            Ok((session_id, read_only, snapshot)) => ok_json(SessionOpenResult {
+                session_id,
+                read_only,
+                snapshot,
+            }),
+            Err(e) => err_json(e.to_string()),
+        }
     })
 }
 
 /// Opens a stateful session for a real connected keyboard by OS device path.
+/// Read-Only Safety is enabled by default inside Rust for real USB hardware.
 ///
 /// # Safety
 /// `path` must be a valid, null-terminated UTF-8 C string or null.
 #[no_mangle]
 pub unsafe extern "C" fn vial_open_device_json(path: *const c_char) -> *mut c_char {
     guarded(|| {
-        let path_str = match read_c_str(path, "Device path") {
+        let open_epoch = current_close_epoch();
+        let path_str = match read_c_str(path, "Device path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -396,24 +461,24 @@ pub unsafe extern "C" fn vial_open_device_json(path: *const c_char) -> *mut c_ch
             Ok(t) => t,
             Err(e) => return err_json(e.to_string()),
         };
-        let kb = match VialKeyboard::open(transport) {
+        let mut kb = match VialKeyboard::open(transport) {
             Ok(k) => k,
             Err(e) => return err_json(e.to_string()),
         };
-        let snapshot = kb.snapshot().clone();
-        let mut reg = match registry().lock() {
-            Ok(r) => r,
-            Err(_) => return err_json("Session registry lock was poisoned"),
-        };
-        let session_id = reg.insert(Session::Real(Box::new(kb)));
-        ok_json(SessionOpenResult {
-            session_id,
-            snapshot,
-        })
+        kb.set_read_only(true);
+        match register_session_if_current(open_epoch, Session::Real(Box::new(kb))) {
+            Ok((session_id, read_only, snapshot)) => ok_json(SessionOpenResult {
+                session_id,
+                read_only,
+                snapshot,
+            }),
+            Err(e) => err_json(e.to_string()),
+        }
     })
 }
 
 /// Opens a connected VIA keyboard using a local sideloaded `.json` definition file.
+/// Read-Only Safety is enabled by default inside Rust for real USB hardware.
 ///
 /// # Safety
 /// Both pointers must be valid, null-terminated UTF-8 C strings or null.
@@ -423,11 +488,12 @@ pub unsafe extern "C" fn vial_open_device_sideload_json(
     json_path: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let path_str = match read_c_str(device_path, "Device path") {
+        let open_epoch = current_close_epoch();
+        let path_str = match read_c_str(device_path, "Device path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
-        let json_str = match read_c_str(json_path, "VIA JSON path") {
+        let json_str = match read_c_str(json_path, "VIA JSON path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -439,20 +505,19 @@ pub unsafe extern "C" fn vial_open_device_sideload_json(
             Ok(t) => t,
             Err(e) => return err_json(e.to_string()),
         };
-        let kb = match VialKeyboard::open_with_sideload(transport, def) {
+        let mut kb = match VialKeyboard::open_with_sideload(transport, def) {
             Ok(k) => k,
             Err(e) => return err_json(e.to_string()),
         };
-        let snapshot = kb.snapshot().clone();
-        let mut reg = match registry().lock() {
-            Ok(r) => r,
-            Err(_) => return err_json("Session registry lock was poisoned"),
-        };
-        let session_id = reg.insert(Session::Real(Box::new(kb)));
-        ok_json(SessionOpenResult {
-            session_id,
-            snapshot,
-        })
+        kb.set_read_only(true);
+        match register_session_if_current(open_epoch, Session::Real(Box::new(kb))) {
+            Ok((session_id, read_only, snapshot)) => ok_json(SessionOpenResult {
+                session_id,
+                read_only,
+                snapshot,
+            }),
+            Err(e) => err_json(e.to_string()),
+        }
     })
 }
 
@@ -463,7 +528,8 @@ pub unsafe extern "C" fn vial_open_device_sideload_json(
 #[no_mangle]
 pub unsafe extern "C" fn vial_open_mock_sideload_json(json_path: *const c_char) -> *mut c_char {
     guarded(|| {
-        let json_str = match read_c_str(json_path, "VIA JSON path") {
+        let open_epoch = current_close_epoch();
+        let json_str = match read_c_str(json_path, "VIA JSON path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -479,16 +545,29 @@ pub unsafe extern "C" fn vial_open_mock_sideload_json(json_path: *const c_char) 
             Ok(k) => k,
             Err(e) => return err_json(e.to_string()),
         };
-        let snapshot = kb.snapshot().clone();
-        let mut reg = match registry().lock() {
-            Ok(r) => r,
-            Err(_) => return err_json("Session registry lock was poisoned"),
-        };
-        let session_id = reg.insert(Session::Mock(Box::new(kb)));
-        ok_json(SessionOpenResult {
-            session_id,
-            snapshot,
-        })
+        match register_session_if_current(open_epoch, Session::Mock(Box::new(kb))) {
+            Ok((session_id, read_only, snapshot)) => ok_json(SessionOpenResult {
+                session_id,
+                read_only,
+                snapshot,
+            }),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Toggles Rust-side Read-Only Safety for an open session.
+#[no_mangle]
+pub extern "C" fn vial_session_set_read_only_json(session_id: u64, read_only: u8) -> *mut c_char {
+    let flag = read_only != 0;
+    guarded(|| {
+        match with_session(session_id, |s| {
+            s.set_read_only(flag);
+            Ok(flag)
+        }) {
+            Ok(val) => ok_json(val),
+            Err(e) => err_json(e.to_string()),
+        }
     })
 }
 
@@ -496,12 +575,13 @@ pub unsafe extern "C" fn vial_open_mock_sideload_json(json_path: *const c_char) 
 #[no_mangle]
 pub extern "C" fn vial_close_session_json(session_id: u64) -> *mut c_char {
     guarded(|| {
-        let mut reg = match registry().lock() {
-            Ok(r) => r,
-            Err(_) => return err_json("Session registry lock was poisoned"),
+        let removed = {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            reg.sessions.remove(&session_id)
         };
-        let removed = reg.sessions.remove(&session_id).is_some();
-        ok_json(removed)
+        let existed = removed.is_some();
+        drop(removed);
+        ok_json(existed)
     })
 }
 
@@ -509,12 +589,13 @@ pub extern "C" fn vial_close_session_json(session_id: u64) -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn vial_close_all_sessions_json() -> *mut c_char {
     guarded(|| {
-        let mut reg = match registry().lock() {
-            Ok(r) => r,
-            Err(_) => return err_json("Session registry lock was poisoned"),
+        let drained: Vec<Arc<Mutex<Session>>> = {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            reg.close_all_epoch = reg.close_all_epoch.saturating_add(1);
+            reg.sessions.drain().map(|(_, s)| s).collect()
         };
-        let count = reg.sessions.len();
-        reg.sessions.clear();
+        let count = drained.len();
+        drop(drained);
         ok_json(count)
     })
 }
@@ -561,6 +642,31 @@ pub extern "C" fn vial_session_set_encoder_json(
             s.set_encoder(layer, encoder_index, dir, keycode)
         }) {
             Ok(binding) => ok_json(binding),
+            Err(e) => err_json(e.to_string()),
+        }
+    })
+}
+
+/// Writes selected physical layout option indices (packed in Rust) onto an open session.
+///
+/// # Safety
+/// `values_json` must be a valid, null-terminated UTF-8 JSON array of unsigned integers or null.
+#[no_mangle]
+pub unsafe extern "C" fn vial_session_set_layout_option_values_json(
+    session_id: u64,
+    values_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = match read_c_str(values_json, "Layout option values JSON", MAX_JSON_BYTES) {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        let values: Vec<u32> = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return err_json(format!("Invalid layout option values JSON: {e}")),
+        };
+        match with_session(session_id, |s| s.set_layout_option_values(&values)) {
+            Ok(val) => ok_json(val),
             Err(e) => err_json(e.to_string()),
         }
     })
@@ -634,28 +740,6 @@ pub extern "C" fn vial_session_mock_set_matrix_key_json(
     })
 }
 
-/// Returns the categorized QMK/Vial keycode catalog for the given layer count.
-#[no_mangle]
-pub extern "C" fn vial_keycode_catalog_json(layer_count: u8) -> *mut c_char {
-    guarded(|| ok_json(keycode_catalog(layer_count)))
-}
-
-/// Returns the categorized keycode catalog including `M0..` macro keys for the keyboard.
-#[no_mangle]
-pub extern "C" fn vial_keycode_catalog_for_keyboard_json(
-    layer_count: u8,
-    macro_count: u8,
-    vial_protocol: u32,
-) -> *mut c_char {
-    guarded(|| {
-        ok_json(keycode_catalog_for_keyboard(
-            layer_count,
-            macro_count,
-            vial_protocol,
-        ))
-    })
-}
-
 /// Returns the categorized keycode catalog including `M0..` macros and `TD(0)..` tap dance keys.
 #[no_mangle]
 pub extern "C" fn vial_keycode_catalog_full_json(
@@ -674,24 +758,6 @@ pub extern "C" fn vial_keycode_catalog_full_json(
     })
 }
 
-/// Parses a QMK/Vial "Any" keycode string (e.g. `KC_A`, `LCTL(KC_C)`, `0x0004`).
-///
-/// # Safety
-/// `expr` must be a valid, null-terminated UTF-8 C string or null.
-#[no_mangle]
-pub unsafe extern "C" fn vial_parse_keycode_json(expr: *const c_char) -> *mut c_char {
-    guarded(|| {
-        let text = match read_c_str(expr, "Keycode expression") {
-            Ok(s) => s,
-            Err(e) => return err_json(e.to_string()),
-        };
-        match parse_keycode(&text) {
-            Ok(code) => ok_json(vial_core::decode_keycode(code)),
-            Err(e) => err_json(e.to_string()),
-        }
-    })
-}
-
 /// Parses a QMK/Vial keycode string using the connected keyboard's Vial protocol version.
 ///
 /// # Safety
@@ -702,7 +768,7 @@ pub unsafe extern "C" fn vial_parse_keycode_for_protocol_json(
     vial_protocol: u32,
 ) -> *mut c_char {
     guarded(|| {
-        let text = match read_c_str(expr, "Keycode expression") {
+        let text = match read_c_str(expr, "Keycode expression", MAX_EXPR_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -713,17 +779,19 @@ pub unsafe extern "C" fn vial_parse_keycode_for_protocol_json(
     })
 }
 
-/// Measures how many EEPROM bytes a draft macro array JSON would occupy on an open session.
+/// Measures macro EEPROM usage without locking any keyboard session (safe to call from UI).
 ///
 /// # Safety
 /// `macros_json` must be a valid, null-terminated UTF-8 C string or null.
 #[no_mangle]
-pub unsafe extern "C" fn vial_session_measure_macros_json(
-    session_id: u64,
+pub unsafe extern "C" fn vial_measure_macros_json(
+    macro_count: u8,
+    macro_memory: u16,
+    macro_protocol: u32,
     macros_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(macros_json, "Macros JSON") {
+        let raw = match read_c_str(macros_json, "Macros JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -731,7 +799,12 @@ pub unsafe extern "C" fn vial_session_measure_macros_json(
             Ok(m) => m,
             Err(e) => return err_json(format!("Invalid macros JSON: {e}")),
         };
-        match with_session(session_id, |s| s.measure_macros(&macros)) {
+        match measure_macros(
+            &macros,
+            usize::from(macro_count),
+            usize::from(macro_memory),
+            macro_protocol,
+        ) {
             Ok(report) => ok_json(report),
             Err(e) => err_json(e.to_string()),
         }
@@ -748,7 +821,7 @@ pub unsafe extern "C" fn vial_session_set_macros_json(
     macros_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(macros_json, "Macros JSON") {
+        let raw = match read_c_str(macros_json, "Macros JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -772,18 +845,19 @@ pub extern "C" fn vial_session_reload_macros_json(session_id: u64) -> *mut c_cha
     })
 }
 
-/// Converts raw recorded keystroke events into optimized macro actions for the active session.
+/// Optimizes recorded macro events without locking any keyboard session.
 ///
 /// # Safety
 /// `events_json` must be a valid, null-terminated UTF-8 C string or null.
 #[no_mangle]
-pub unsafe extern "C" fn vial_session_optimize_macro_events_json(
-    session_id: u64,
+pub unsafe extern "C" fn vial_optimize_macro_events_json(
+    keycode_protocol: u32,
+    macro_protocol: u32,
     events_json: *const c_char,
     include_delays: u8,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(events_json, "Recorded events JSON") {
+        let raw = match read_c_str(events_json, "Recorded events JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -791,16 +865,12 @@ pub unsafe extern "C" fn vial_session_optimize_macro_events_json(
             Ok(ev) => ev,
             Err(e) => return err_json(format!("Invalid recorded events JSON: {e}")),
         };
-        match with_session(session_id, |s| {
-            Ok(optimize_recorded_events(
-                &events,
-                include_delays != 0,
-                s.snapshot().vial_protocol,
-            ))
-        }) {
-            Ok(actions) => ok_json(actions),
-            Err(e) => err_json(e.to_string()),
-        }
+        let allow_delays = include_delays != 0 && macro_protocol >= 2;
+        ok_json(optimize_recorded_events(
+            &events,
+            allow_delays,
+            keycode_protocol,
+        ))
     })
 }
 
@@ -815,7 +885,7 @@ pub unsafe extern "C" fn vial_session_set_tap_dance_json(
     entry_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(entry_json, "Tap Dance JSON") {
+        let raw = match read_c_str(entry_json, "Tap Dance JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -841,7 +911,7 @@ pub unsafe extern "C" fn vial_session_set_combo_json(
     entry_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(entry_json, "Combo JSON") {
+        let raw = match read_c_str(entry_json, "Combo JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -867,7 +937,7 @@ pub unsafe extern "C" fn vial_session_set_key_override_json(
     entry_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(entry_json, "Key Override JSON") {
+        let raw = match read_c_str(entry_json, "Key Override JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -893,7 +963,7 @@ pub unsafe extern "C" fn vial_session_set_alt_repeat_key_json(
     entry_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(entry_json, "Alt Repeat Key JSON") {
+        let raw = match read_c_str(entry_json, "Alt Repeat Key JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -918,7 +988,7 @@ pub unsafe extern "C" fn vial_session_set_lighting_json(
     update_json: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let raw = match read_c_str(update_json, "Lighting update JSON") {
+        let raw = match read_c_str(update_json, "Lighting update JSON", MAX_JSON_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
@@ -975,6 +1045,7 @@ pub extern "C" fn vial_session_reset_qmk_settings_json(session_id: u64) -> *mut 
 }
 
 /// Saves the current session's keymap to a `.vil` file using safe atomic replacement.
+/// Clones the snapshot quickly and performs disk I/O outside the session lock.
 ///
 /// # Safety
 /// `file_path` must be a valid, null-terminated UTF-8 C string or null.
@@ -984,11 +1055,15 @@ pub unsafe extern "C" fn vial_session_save_vil_json(
     file_path: *const c_char,
 ) -> *mut c_char {
     guarded(|| {
-        let path_str = match read_c_str(file_path, "File path") {
+        let path_str = match read_c_str(file_path, "File path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
-        match with_session(session_id, |s| s.save_vil(Path::new(&path_str))) {
+        let snapshot = match with_session(session_id, |s| Ok(s.snapshot().clone())) {
+            Ok(s) => s,
+            Err(e) => return err_json(e.to_string()),
+        };
+        match save_vil_file_atomic(&snapshot, Path::new(&path_str)) {
             Ok(()) => ok_json(true),
             Err(e) => err_json(e.to_string()),
         }
@@ -996,6 +1071,7 @@ pub unsafe extern "C" fn vial_session_save_vil_json(
 }
 
 /// Loads a `.vil` backup file and applies changed entries to an open keyboard session.
+/// Reads and parses the file from disk outside the session lock.
 ///
 /// # Safety
 /// `file_path` must be a valid, null-terminated UTF-8 C string or null.
@@ -1006,12 +1082,16 @@ pub unsafe extern "C" fn vial_session_load_vil_json(
     ignore_uid: u8,
 ) -> *mut c_char {
     guarded(|| {
-        let path_str = match read_c_str(file_path, "File path") {
+        let path_str = match read_c_str(file_path, "File path", MAX_PATH_BYTES) {
             Ok(s) => s,
             Err(e) => return err_json(e.to_string()),
         };
+        let backup = match load_vil_file(Path::new(&path_str)) {
+            Ok(b) => b,
+            Err(e) => return err_json(e.to_string()),
+        };
         match with_session(session_id, |s| {
-            s.load_vil(Path::new(&path_str), ignore_uid != 0)
+            s.apply_vil_backup_parsed(&backup, ignore_uid != 0)
         }) {
             Ok(result) => ok_json(result),
             Err(e) => err_json(e.to_string()),
@@ -1061,14 +1141,35 @@ mod tests {
         let sid = open["data"]["session_id"].as_u64().expect("session_id");
 
         // Keycode catalog + Any parser
-        let catalog = take_json(vial_keycode_catalog_json(4));
+        let catalog = take_json(vial_keycode_catalog_full_json(4, 0, 0, 6));
         assert_eq!(catalog["ok"], true);
         assert_eq!(catalog["data"].as_array().unwrap().len(), 6);
 
         let expr = CString::new("LCTL(KC_C)").unwrap();
-        let parsed = take_json(unsafe { vial_parse_keycode_json(expr.as_ptr()) });
+        let parsed = take_json(unsafe { vial_parse_keycode_for_protocol_json(expr.as_ptr(), 6) });
         assert_eq!(parsed["ok"], true);
         assert_eq!(parsed["data"]["code"], 0x0106);
+
+        // Read-Only safety gate enforced inside Rust
+        assert_eq!(
+            take_json(vial_session_set_read_only_json(sid, 1))["data"],
+            true
+        );
+        assert_eq!(
+            take_json(vial_session_set_keycode_json(sid, 0, 1, 0, 0x0004))["ok"],
+            false
+        );
+        assert_eq!(
+            take_json(vial_session_set_read_only_json(sid, 0))["data"],
+            false
+        );
+
+        // Oversized keycode expression rejected at FFI boundary
+        let huge = CString::new("A".repeat(MAX_EXPR_BYTES + 10)).unwrap();
+        assert_eq!(
+            take_json(unsafe { vial_parse_keycode_for_protocol_json(huge.as_ptr(), 6) })["ok"],
+            false
+        );
 
         // Edit keycode, encoder, and layout options
         let set_kc = take_json(vial_session_set_keycode_json(sid, 0, 1, 0, 0x0004));
@@ -1145,7 +1246,7 @@ mod tests {
         let sid = open["data"]["session_id"].as_u64().expect("session_id");
 
         // Protocol-aware catalog includes Macros category
-        let cat = take_json(vial_keycode_catalog_for_keyboard_json(2, 8, 6));
+        let cat = take_json(vial_keycode_catalog_full_json(2, 8, 0, 6));
         assert_eq!(cat["ok"], true);
         assert_eq!(cat["data"].as_array().unwrap().len(), 7);
 
@@ -1167,8 +1268,7 @@ mod tests {
         ]);
         let macros_c = CString::new(serde_json::to_string(&macros).unwrap()).unwrap();
 
-        let measured =
-            take_json(unsafe { vial_session_measure_macros_json(sid, macros_c.as_ptr()) });
+        let measured = take_json(unsafe { vial_measure_macros_json(8, 512, 6, macros_c.as_ptr()) });
         assert_eq!(measured["ok"], true);
         assert_eq!(measured["data"]["fits"], true);
 
@@ -1203,9 +1303,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let opt = take_json(unsafe {
-            vial_session_optimize_macro_events_json(sid, events_c.as_ptr(), 0)
-        });
+        let opt = take_json(unsafe { vial_optimize_macro_events_json(6, 6, events_c.as_ptr(), 0) });
         assert_eq!(opt["ok"], true);
         assert_eq!(opt["data"][0]["type"], "text");
         assert_eq!(opt["data"][0]["text"], "ab");

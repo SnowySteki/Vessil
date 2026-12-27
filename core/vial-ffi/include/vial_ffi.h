@@ -24,6 +24,7 @@ char* vial_open_mock_json(void);
 char* vial_open_mock_sideload_json(const char* json_path);
 char* vial_open_device_json(const char* path);
 char* vial_open_device_sideload_json(const char* device_path, const char* json_path);
+char* vial_session_set_read_only_json(uint64_t session_id, uint8_t read_only);
 char* vial_close_session_json(uint64_t session_id);
 char* vial_close_all_sessions_json(void);
 
@@ -31,6 +32,7 @@ char* vial_session_snapshot_json(uint64_t session_id);
 char* vial_session_set_keycode_json(uint64_t session_id, uint8_t layer, uint8_t row, uint8_t col, uint16_t keycode);
 char* vial_session_set_encoder_json(uint64_t session_id, uint8_t layer, uint8_t encoder_index, uint8_t dir, uint16_t keycode);
 char* vial_session_set_layout_options_json(uint64_t session_id, uint32_t value);
+char* vial_session_set_layout_option_values_json(uint64_t session_id, const char* values_json);
 
 char* vial_session_unlock_start_json(uint64_t session_id);
 char* vial_session_unlock_poll_json(uint64_t session_id);
@@ -39,16 +41,13 @@ char* vial_session_lock_json(uint64_t session_id);
 char* vial_session_poll_matrix_json(uint64_t session_id);
 char* vial_session_mock_set_matrix_key_json(uint64_t session_id, uint8_t row, uint8_t col, uint8_t pressed);
 
-char* vial_keycode_catalog_json(uint8_t layer_count);
-char* vial_keycode_catalog_for_keyboard_json(uint8_t layer_count, uint8_t macro_count, uint32_t vial_protocol);
 char* vial_keycode_catalog_full_json(uint8_t layer_count, uint8_t macro_count, uint8_t tap_dance_count, uint32_t vial_protocol);
-char* vial_parse_keycode_json(const char* expr);
 char* vial_parse_keycode_for_protocol_json(const char* expr, uint32_t vial_protocol);
 
-char* vial_session_measure_macros_json(uint64_t session_id, const char* macros_json);
+char* vial_measure_macros_json(uint8_t macro_count, uint16_t macro_memory, uint32_t macro_protocol, const char* macros_json);
 char* vial_session_set_macros_json(uint64_t session_id, const char* macros_json);
 char* vial_session_reload_macros_json(uint64_t session_id);
-char* vial_session_optimize_macro_events_json(uint64_t session_id, const char* events_json, uint8_t include_delays);
+char* vial_optimize_macro_events_json(uint32_t keycode_protocol, uint32_t macro_protocol, const char* events_json, uint8_t include_delays);
 
 char* vial_session_set_tap_dance_json(uint64_t session_id, uint8_t idx, const char* entry_json);
 char* vial_session_set_combo_json(uint64_t session_id, uint8_t idx, const char* entry_json);

@@ -197,7 +197,11 @@ public sealed partial class MacroEditorControl : UserControl
 
         try
         {
-            MacroMeasureResultDto measure = VialCoreClient.MeasureMacros(_sessionId.Value, _draftMacros);
+            MacroMeasureResultDto measure = VialCoreClient.MeasureMacros(
+                _snapshot.MacroCount,
+                _snapshot.MacroMemory,
+                _snapshot.EffectiveMacroProtocol,
+                _draftMacros);
             _usedBytes = measure.UsedBytes;
             _totalBytes = measure.TotalBytes;
             _fitsInMemory = measure.Fits;
@@ -896,7 +900,7 @@ public sealed partial class MacroEditorControl : UserControl
 
         StopRecordingIfActive();
 
-        if (!_sessionId.HasValue || _recordedEvents.Count == 0 || _selectedSlot < 0 || _selectedSlot >= _draftMacros.Count)
+        if (_snapshot is null || _recordedEvents.Count == 0 || _selectedSlot < 0 || _selectedSlot >= _draftMacros.Count)
         {
             StatusMessage?.Invoke(this, "Recording stopped (no keystrokes captured).");
             return;
@@ -906,7 +910,8 @@ public sealed partial class MacroEditorControl : UserControl
         {
             bool includeDelays = SupportsDelays && RecordDelaysToggle.IsOn;
             List<MacroActionDto> optimized = VialCoreClient.OptimizeMacroEvents(
-                _sessionId.Value,
+                _snapshot.EffectiveKeycodeProtocol,
+                _snapshot.EffectiveMacroProtocol,
                 _recordedEvents,
                 includeDelays);
 
