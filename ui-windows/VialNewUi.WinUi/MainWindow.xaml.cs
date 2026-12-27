@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -32,6 +33,14 @@ public sealed partial class MainWindow : Window
     private const uint MonitorDefaultToNearest = 2;
     private const int MdtEffectiveDpi = 0;
 
+    // Responsive keycode palette sizing constants (even pixel numbers).
+    private const double PaletteGapPx = 4.0;
+    private const double PaletteMinTileWidthPx = 46.0;
+    private const double PaletteMinTileHeightPx = 26.0;
+    private const double PaletteMaxTileHeightPx = 80.0;
+    private const double PaletteFallbackRowHeightPx = 34.0;
+    private const double PaletteTargetAspectRatio = 1.85;
+
     private readonly Stopwatch _startupTimer;
     private readonly List<DeviceEntry> _deviceEntries = [];
     private readonly Dictionary<int, int> _selectedLayoutOptions = [];
@@ -43,7 +52,11 @@ public sealed partial class MainWindow : Window
 
     private readonly HashSet<(byte Row, byte Col)> _testedMatrixKeys = [];
     private readonly HashSet<(byte Row, byte Col)> _mockPressedKeys = [];
+    private readonly List<Button> _paletteButtons = [];
     private HashSet<string> _lastUsbPaths = [];
+    private int _paletteCols;
+    private int _paletteRows;
+    private double _paletteFontSize;
 
     private ulong? _sessionId;
     private bool _isMockSession;
@@ -697,7 +710,164 @@ public sealed partial class MainWindow : Window
             })
             .ToList();
 
-        PaletteGrid.ItemsSource = items;
+        // Build one stretched button per keycode so resizing only rearranges columns/rows.
+        PaletteKeyGrid.Children.Clear();
+        _paletteButtons.Clear();
+
+        foreach (PaletteKeyItem item in items)
+        {
+            var labelBlock = new TextBlock
+            {
+                Text = item.DisplayLabel,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextAlignment = TextAlignment.Center
+            };
+
+            var button = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(4, 2, 4, 2),
+                CornerRadius = new CornerRadius(6),
+                Tag = item,
+                Content = labelBlock
+            };
+
+            ToolTipService.SetToolTip(button, item.Tooltip);
+            button.Click += PaletteKeyButton_Click;
+            _paletteButtons.Add(button);
+            PaletteKeyGrid.Children.Add(button);
+        }
+
+        LayoutPaletteGrid(forceRelayout: true);
+    }
+
+    private void PaletteScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        LayoutPaletteGrid(forceRelayout: false);
+    }
+
+    private void LayoutPaletteGrid(bool forceRelayout)
+    {
+        double availW = PaletteScrollViewer.ActualWidth;
+        double availH = PaletteScrollViewer.ActualHeight;
+        if (availW < 60 || availH < 30)
+        {
+            return;
+        }
+
+        int count = _paletteButtons.Count;
+        if (count == 0)
+        {
+            PaletteKeyGrid.ColumnDefinitions.Clear();
+            PaletteKeyGrid.RowDefinitions.Clear();
+            _paletteCols = 0;
+            _paletteRows = 0;
+            return;
+        }
+
+        // Choose the column/row count that fits every keycode without scrolling and keeps natural keycap proportions.
+        int bestCols = 0;
+        int bestRows = 0;
+        double bestScore = double.MaxValue;
+
+        for (int c = 1; c <= count; c++)
+        {
+            int r = (count + c - 1) / c;
+            double candW = (availW - (c - 1) * PaletteGapPx) / c;
+            double candH = Math.Min(PaletteMaxTileHeightPx, (availH - (r - 1) * PaletteGapPx) / r);
+            if (candW < PaletteMinTileWidthPx || candH < PaletteMinTileHeightPx)
+            {
+                continue;
+            }
+
+            double aspect = candW / candH;
+            double score = Math.Abs(Math.Log(aspect / PaletteTargetAspectRatio))
+                + 0.08 * ((c * r - count) / (double)c);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestCols = c;
+                bestRows = r;
+            }
+        }
+
+        if (bestCols == 0)
+        {
+            // Fallback only for very broad searches (e.g., 150+ matches at once).
+            bestCols = Math.Max(1, (int)Math.Floor((availW + PaletteGapPx) / (68.0 + PaletteGapPx)));
+            bestRows = (count + bestCols - 1) / bestCols;
+        }
+
+        int displayCols = count < 4 ? Math.Max(bestCols, 4) : bestCols;
+
+        double minNeededH = bestRows * PaletteMinTileHeightPx + (bestRows - 1) * PaletteGapPx;
+        bool fitsWithoutScroll = minNeededH <= availH + 0.5;
+        double gridHeight;
+        if (fitsWithoutScroll)
+        {
+            PaletteScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            double maxGridH = bestRows * PaletteMaxTileHeightPx + (bestRows - 1) * PaletteGapPx;
+            gridHeight = Math.Max(PaletteMinTileHeightPx, Math.Min(availH, maxGridH));
+        }
+        else
+        {
+            PaletteScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            gridHeight = bestRows * PaletteFallbackRowHeightPx + (bestRows - 1) * PaletteGapPx;
+        }
+        PaletteKeyGrid.Height = gridHeight;
+
+        double tileW = (availW - (displayCols - 1) * PaletteGapPx) / displayCols;
+        double tileH = (gridHeight - (bestRows - 1) * PaletteGapPx) / bestRows;
+        double fontSize = (tileH < 34 || tileW < 62)
+            ? 10.0
+            : ((tileH >= 46 && tileW >= 80) ? 14.0 : 12.0);
+
+        if (forceRelayout || displayCols != _paletteCols || bestRows != _paletteRows)
+        {
+            PaletteKeyGrid.ColumnDefinitions.Clear();
+            for (int c = 0; c < displayCols; c++)
+            {
+                PaletteKeyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+
+            PaletteKeyGrid.RowDefinitions.Clear();
+            for (int r = 0; r < bestRows; r++)
+            {
+                PaletteKeyGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                Button btn = _paletteButtons[i];
+                Grid.SetRow(btn, i / displayCols);
+                Grid.SetColumn(btn, i % displayCols);
+            }
+
+            _paletteCols = displayCols;
+            _paletteRows = bestRows;
+        }
+
+        if (forceRelayout || Math.Abs(fontSize - _paletteFontSize) > 0.1)
+        {
+            foreach (Button btn in _paletteButtons)
+            {
+                if (btn.Content is TextBlock tb)
+                {
+                    int len = tb.Text?.Length ?? 0;
+                    tb.FontSize = len >= 5
+                        ? Math.Min(fontSize, tileW < 76 ? 10.0 : 12.0)
+                        : fontSize;
+                }
+            }
+            _paletteFontSize = fontSize;
+        }
     }
 
     private static bool MatchesQuery(KeycodeEntryDto entry, string query, bool useMac)
@@ -728,9 +898,9 @@ public sealed partial class MainWindow : Window
         RefreshPaletteItems();
     }
 
-    private async void PaletteGrid_ItemClick(object sender, ItemClickEventArgs e)
+    private async void PaletteKeyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is not PaletteKeyItem item)
+        if ((sender as Button)?.Tag is not PaletteKeyItem item)
         {
             return;
         }
