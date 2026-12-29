@@ -70,197 +70,202 @@
         </Grid>
 
         <!-- Top toolbar: single balanced row with Device, Backup, Safety/Lock, and Backdrop -->
-        <Border
-            Grid.Row="1"
-            Margin="16,0,16,8"
-            Padding="10,8"
-            CornerRadius="8"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1">
-            <Grid ColumnSpacing="6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="6*" MinWidth="152" MaxWidth="240" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Grid Grid.Row="1" Margin="16,0,16,8" ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="6*" MinWidth="152" MaxWidth="240" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-                <!-- Device group -->
-                <Border
-                    Grid.Column="0"
-                    Background="Transparent"
+            <!-- Device group -->
+            <Border
+                Grid.Column="0"
+                Background="Transparent"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard">
+                <ComboBox
+                    x:Name="DeviceComboBox"
+                    Height="32"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Select connected keyboard or Virtual Test Keyboard">
-                    <ComboBox
-                        x:Name="DeviceComboBox"
-                        Height="32"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Center"
-                        SelectionChanged="DeviceComboBox_SelectionChanged"
-                        DropDownClosed="ToolbarComboBox_DropDownClosed" />
-                </Border>
+                    SelectionChanged="DeviceComboBox_SelectionChanged"
+                    DropDownClosed="ToolbarComboBox_DropDownClosed" />
+            </Border>
 
-                <Border
-                    Grid.Column="1"
-                    Background="Transparent"
-                    VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Refresh USB keyboards">
-                    <Button
-                        x:Name="RefreshButton"
-                        Width="32"
-                        Height="32"
-                        Padding="0"
-                        VerticalAlignment="Center"
-                        Click="RefreshButton_Click">
-                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                    </Button>
-                </Border>
-
-                <Border
-                    x:Name="AboutKeyboardTooltipWrapper"
-                    Grid.Column="2"
-                    Background="Transparent"
-                    VerticalAlignment="Center"
-                    ToolTipService.ToolTip="About this keyboard">
-                    <Button
-                        x:Name="AboutKeyboardButton"
-                        Width="32"
-                        Height="32"
-                        Padding="0"
-                        VerticalAlignment="Center"
-                        AutomationProperties.Name="About keyboard"
-                        Click="AboutKeyboardButton_Click">
-                        <FontIcon Glyph="&#xE946;" FontSize="14" />
-                    </Button>
-                </Border>
-
-                <Border
-                    Grid.Column="3"
-                    Width="1"
-                    Height="20"
-                    Margin="0"
-                    VerticalAlignment="Center"
-                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                <!-- Backup group -->
+            <Border
+                Grid.Column="1"
+                Background="Transparent"
+                VerticalAlignment="Center"
+                ToolTipService.ToolTip="Refresh USB keyboards">
                 <Button
-                    x:Name="SaveVilButton"
-                    Grid.Column="4"
-                    Content="Save .vil"
+                    x:Name="RefreshButton"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    Click="RefreshButton_Click">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                </Button>
+            </Border>
+
+            <Border
+                x:Name="AboutKeyboardTooltipWrapper"
+                Grid.Column="2"
+                Background="Transparent"
+                VerticalAlignment="Center"
+                ToolTipService.ToolTip="About this keyboard">
+                <Button
+                    x:Name="AboutKeyboardButton"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="About keyboard"
+                    Click="AboutKeyboardButton_Click">
+                    <FontIcon Glyph="&#xE946;" FontSize="14" />
+                </Button>
+            </Border>
+
+            <Border
+                Grid.Column="3"
+                Width="1"
+                Height="20"
+                Margin="0"
+                VerticalAlignment="Center"
+                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <!-- Backup group -->
+            <Button
+                x:Name="SaveVilButton"
+                Grid.Column="4"
+                Content="Save .vil"
+                Height="32"
+                Padding="10,0"
+                VerticalAlignment="Center"
+                Click="SaveVilButton_Click" />
+
+            <Border
+                x:Name="LoadVilTooltipWrapper"
+                Grid.Column="5"
+                Background="Transparent"
+                VerticalAlignment="Center">
+                <Button
+                    x:Name="LoadVilButton"
+                    Content="Load .vil"
                     Height="32"
                     Padding="10,0"
                     VerticalAlignment="Center"
-                    Click="SaveVilButton_Click" />
+                    Click="LoadVilButton_Click" />
+            </Border>
 
-                <Border
-                    x:Name="LoadVilTooltipWrapper"
-                    Grid.Column="5"
-                    Background="Transparent"
-                    VerticalAlignment="Center">
-                    <Button
-                        x:Name="LoadVilButton"
-                        Content="Load .vil"
-                        Height="32"
-                        Padding="10,0"
-                        VerticalAlignment="Center"
-                        Click="LoadVilButton_Click" />
-                </Border>
+            <Button
+                x:Name="SideloadJsonButton"
+                Grid.Column="6"
+                Content="Sideload JSON"
+                Height="32"
+                Padding="10,0"
+                VerticalAlignment="Center"
+                ToolTipService.ToolTip="Load a local VIA .json keyboard layout for the selected device (or Virtual Test Keyboard)."
+                Click="SideloadJsonButton_Click" />
 
+            <!-- Safety & Lock group -->
+            <Border
+                Grid.Column="8"
+                Style="{StaticResource SegmentedRailStyle}"
+                ToolTipService.ToolTip="Safety mode: when Read-Only is selected, no edits, unlocks, or .vil restores are sent to the keyboard.">
+                <Grid ColumnSpacing="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <RadioButton
+                        x:Name="ReadOnlySegment"
+                        Grid.Column="0"
+                        Content="Read-Only"
+                        GroupName="ReadOnlyMode"
+                        Style="{StaticResource SegmentedItemStyle}"
+                        MinWidth="78"
+                        Checked="ReadOnlySegment_Checked"
+                        Click="ToolbarSegmentedItem_Click" />
+                    <RadioButton
+                        x:Name="EditingSegment"
+                        Grid.Column="1"
+                        Content="Editing"
+                        GroupName="ReadOnlyMode"
+                        Style="{StaticResource SegmentedItemStyle}"
+                        MinWidth="78"
+                        IsChecked="True"
+                        Checked="ReadOnlySegment_Checked"
+                        Click="ToolbarSegmentedItem_Click" />
+                </Grid>
+            </Border>
+
+            <Border
+                x:Name="LockActionTooltipWrapper"
+                Grid.Column="9"
+                Background="Transparent"
+                VerticalAlignment="Center">
                 <Button
-                    x:Name="SideloadJsonButton"
-                    Grid.Column="6"
-                    Content="Sideload JSON"
+                    x:Name="LockActionButton"
+                    Content="Locked · Unlock"
                     Height="32"
                     Padding="10,0"
                     VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Load a local VIA .json keyboard layout for the selected device (or Virtual Test Keyboard)."
-                    Click="SideloadJsonButton_Click" />
+                    Click="LockActionButton_Click" />
+            </Border>
 
-                <!-- Safety & Lock group -->
-                <Border
-                    Grid.Column="8"
-                    Background="Transparent"
-                    VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Safety toggle: when Read-Only is ON, no edits, unlocks, or .vil restores are sent to the keyboard.">
-                    <ToggleSwitch
-                        x:Name="ReadOnlyToggle"
-                        MinWidth="0"
-                        Margin="0"
-                        Padding="0"
-                        OnContent="Read-Only"
-                        OffContent="Editing"
-                        IsOn="False"
-                        VerticalAlignment="Center"
-                        Toggled="ReadOnlyToggle_Toggled" />
-                </Border>
+            <Border
+                Grid.Column="10"
+                Width="1"
+                Height="20"
+                Margin="0"
+                VerticalAlignment="Center"
+                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                <Border
-                    x:Name="LockActionTooltipWrapper"
-                    Grid.Column="9"
-                    Background="Transparent"
-                    VerticalAlignment="Center">
-                    <Button
-                        x:Name="LockActionButton"
-                        Content="Locked · Unlock"
-                        Height="32"
-                        Padding="10,0"
-                        VerticalAlignment="Center"
-                        Click="LockActionButton_Click" />
-                </Border>
+            <!-- Theme selector -->
+            <ComboBox
+                x:Name="ThemeComboBox"
+                Grid.Column="11"
+                Width="100"
+                Height="32"
+                VerticalAlignment="Center"
+                SelectedIndex="0"
+                ToolTipService.ToolTip="App color theme (System, Light, or Dark)"
+                SelectionChanged="ThemeComboBox_SelectionChanged"
+                DropDownClosed="ToolbarComboBox_DropDownClosed">
+                <ComboBoxItem Content="System" />
+                <ComboBoxItem Content="Light" />
+                <ComboBoxItem Content="Dark" />
+            </ComboBox>
 
-                <Border
-                    Grid.Column="10"
-                    Width="1"
-                    Height="20"
-                    Margin="0"
-                    VerticalAlignment="Center"
-                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                <!-- Theme selector -->
-                <ComboBox
-                    x:Name="ThemeComboBox"
-                    Grid.Column="11"
-                    Width="100"
-                    Height="32"
-                    VerticalAlignment="Center"
-                    SelectedIndex="0"
-                    ToolTipService.ToolTip="App color theme (System, Light, or Dark)"
-                    SelectionChanged="ThemeComboBox_SelectionChanged"
-                    DropDownClosed="ToolbarComboBox_DropDownClosed">
-                    <ComboBoxItem Content="System" />
-                    <ComboBoxItem Content="Light" />
-                    <ComboBoxItem Content="Dark" />
-                </ComboBox>
-
-                <!-- Backdrop selector -->
-                <ComboBox
-                    x:Name="BackdropComboBox"
-                    Grid.Column="12"
-                    Width="108"
-                    Height="32"
-                    VerticalAlignment="Center"
-                    SelectedIndex="0"
-                    ToolTipService.ToolTip="Window backdrop material"
-                    SelectionChanged="BackdropComboBox_SelectionChanged"
-                    DropDownClosed="ToolbarComboBox_DropDownClosed">
-                    <ComboBoxItem Content="Mica" />
-                    <ComboBoxItem Content="Mica Alt" />
-                    <ComboBoxItem Content="Acrylic" />
-                    <ComboBoxItem Content="Solid" />
-                </ComboBox>
-            </Grid>
-        </Border>
+            <!-- Backdrop selector -->
+            <ComboBox
+                x:Name="BackdropComboBox"
+                Grid.Column="12"
+                Width="108"
+                Height="32"
+                VerticalAlignment="Center"
+                SelectedIndex="0"
+                ToolTipService.ToolTip="Window backdrop material"
+                SelectionChanged="BackdropComboBox_SelectionChanged"
+                DropDownClosed="ToolbarComboBox_DropDownClosed">
+                <ComboBoxItem Content="Mica" />
+                <ComboBoxItem Content="Mica Alt" />
+                <ComboBoxItem Content="Acrylic" />
+                <ComboBoxItem Content="Solid" />
+            </ComboBox>
+        </Grid>
 
         <!-- Main navigation tabs (segmented bar) -->
         <Border
@@ -372,29 +377,23 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border
-                        Grid.Column="0"
-                        Padding="8"
-                        CornerRadius="8"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1">
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBlock
-                                Text="Layer"
-                                FontSize="12"
-                                VerticalAlignment="Center"
-                                Margin="4,0,0,0"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <StackPanel x:Name="LayerButtonsPanel" Orientation="Horizontal" Spacing="4" />
-                        </StackPanel>
-                    </Border>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock
+                            Text="Layer"
+                            FontSize="12"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border Style="{StaticResource SegmentedRailStyle}">
+                            <StackPanel x:Name="LayerButtonsPanel" Orientation="Horizontal" Spacing="2" />
+                        </Border>
+                    </StackPanel>
 
                     <Border
                         x:Name="LayoutOptionsCard"
                         Grid.Column="1"
                         Padding="12,6"
                         CornerRadius="8"
+                        VerticalAlignment="Center"
                         Visibility="Collapsed"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -411,52 +410,43 @@
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
 
-                <!-- Keyboard canvas card -->
-                <Border
-                    Grid.Row="1"
-                    Padding="12"
-                    MinHeight="200"
-                    CornerRadius="12"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid>
-                        <controls:KeyboardCanvasControl
-                            x:Name="KeyboardCanvas"
-                            KeySelected="KeyboardCanvas_KeySelected" />
+                <!-- Keyboard canvas (frameless, sits directly on window backdrop) -->
+                <Grid Grid.Row="1" MinHeight="200">
+                    <controls:KeyboardCanvasControl
+                        x:Name="KeyboardCanvas"
+                        KeySelected="KeyboardCanvas_KeySelected" />
 
-                        <StackPanel
-                            x:Name="LoadingOverlay"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Spacing="8"
-                            Visibility="Collapsed">
-                            <ProgressRing IsActive="True" Width="32" Height="32" />
-                            <TextBlock
-                                x:Name="LoadingText"
-                                Text="Reading keyboard..."
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
+                    <StackPanel
+                        x:Name="LoadingOverlay"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="8"
+                        Visibility="Collapsed">
+                        <ProgressRing IsActive="True" Width="32" Height="32" />
+                        <TextBlock
+                            x:Name="LoadingText"
+                            Text="Reading keyboard..."
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
 
-                        <Border
-                            x:Name="ErrorBanner"
-                            Padding="16"
-                            CornerRadius="8"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Visibility="Collapsed"
-                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
-                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1">
-                            <TextBlock
-                                x:Name="ErrorBannerText"
-                                TextWrapping="Wrap"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                        </Border>
-                    </Grid>
-                </Border>
+                    <Border
+                        x:Name="ErrorBanner"
+                        Padding="16"
+                        CornerRadius="8"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                        <TextBlock
+                            x:Name="ErrorBannerText"
+                            TextWrapping="Wrap"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </Border>
+                </Grid>
 
                 <!-- Searchable categorized keycode palette (responsive no-scroll grid) -->
                 <Border
@@ -503,16 +493,31 @@
 
                                 <Border
                                     Grid.Column="1"
-                                    Background="Transparent"
+                                    Style="{StaticResource SegmentedRailStyle}"
                                     ToolTipService.ToolTip="Switch modifier and editing key labels between Windows and macOS.">
-                                    <ToggleSwitch
-                                        x:Name="OsLabelsToggle"
-                                        MinWidth="88"
-                                        OffContent="Win"
-                                        OnContent="Mac"
-                                        IsOn="False"
-                                        VerticalAlignment="Center"
-                                        Toggled="OsLabelsToggle_Toggled" />
+                                    <Grid ColumnSpacing="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <RadioButton
+                                            x:Name="WinLabelsSegment"
+                                            Grid.Column="0"
+                                            Content="Win"
+                                            GroupName="OsLabelMode"
+                                            Style="{StaticResource SegmentedItemStyle}"
+                                            MinWidth="48"
+                                            IsChecked="True"
+                                            Checked="OsLabelsSegment_Checked" />
+                                        <RadioButton
+                                            x:Name="MacLabelsSegment"
+                                            Grid.Column="1"
+                                            Content="Mac"
+                                            GroupName="OsLabelMode"
+                                            Style="{StaticResource SegmentedItemStyle}"
+                                            MinWidth="48"
+                                            Checked="OsLabelsSegment_Checked" />
+                                    </Grid>
                                 </Border>
 
                                 <TextBox
@@ -678,13 +683,7 @@
                     </Grid>
                 </Border>
 
-                <Border
-                    Grid.Row="2"
-                    Padding="12"
-                    CornerRadius="12"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                <Grid Grid.Row="2">
                     <controls:KeyboardCanvasControl
                         x:Name="MatrixCanvas"
                         IsTabStop="True"
@@ -693,7 +692,7 @@
                         TabFocusNavigation="Local"
                         XYFocusKeyboardNavigation="Disabled"
                         MatrixKeyClicked="MatrixCanvas_MatrixKeyClicked" />
-                </Border>
+                </Grid>
             </Grid>
 
         </Grid>

@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Removed card borders, backgrounds, and padding from the top toolbar, layer bar, and keyboard/matrix canvases; converted Read-Only/Editing, Layer selection, and Win/Mac labels into shared segmented controls.
 - 2026-12-29 — Renamed the Windows UI project folder, `.csproj`, and C#/XAML namespaces to `Vessil.WinUi`.
 - 2026-12-28 — Vessil 0.1.6 adjusted the backdrop and theme selectors to prevent clipping.
 

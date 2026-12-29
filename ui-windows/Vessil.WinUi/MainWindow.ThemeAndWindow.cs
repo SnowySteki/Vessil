@@ -158,7 +158,7 @@ public sealed partial class MainWindow
 
     private void PersistCurrentSettings(bool immediate = false)
     {
-        _settings.UseMacLabels = OsLabelsToggle.IsOn;
+        _settings.UseMacLabels = IsMacLabelsActive;
         _settings.WindowWidthDip = _lastNormalWidthDip;
         _settings.WindowHeightDip = _lastNormalHeightDip;
         _settings.WindowMaximized = _lastWindowMaximized;

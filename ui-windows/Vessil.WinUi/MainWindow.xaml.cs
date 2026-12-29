@@ -106,6 +106,7 @@ public sealed partial class MainWindow : Window
     private int _activeLayer;
     private bool _suppressDeviceChange;
     private bool _suppressReadOnlyChange;
+    private bool _suppressOsLabelsChange;
     private bool _initialized;
     private double _startupMs;
     private XamlRoot? _subscribedXamlRoot;
@@ -162,7 +163,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme(_settings.Theme, persist: false);
         BackdropComboBox.SelectedIndex = BackdropKeyToIndex(_settings.Backdrop);
         ApplyBackdrop(_settings.Backdrop, persist: false);
-        OsLabelsToggle.IsOn = _settings.UseMacLabels;
+        SetOsLabelsUiState(_settings.UseMacLabels);
         KeyboardCanvas.UseMacLabels = _settings.UseMacLabels;
 
         ConfigureInitialWindowBounds();
@@ -374,7 +375,24 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarInsets();
     }
 
-    private bool IsReadOnlyActive => ReadOnlyToggle.IsOn;
+    private bool IsReadOnlyActive => ReadOnlySegment.IsChecked == true;
+    private bool IsMacLabelsActive => MacLabelsSegment.IsChecked == true;
+
+    private void SetReadOnlyUiState(bool readOnly)
+    {
+        _suppressReadOnlyChange = true;
+        ReadOnlySegment.IsChecked = readOnly;
+        EditingSegment.IsChecked = !readOnly;
+        _suppressReadOnlyChange = false;
+    }
+
+    private void SetOsLabelsUiState(bool useMac)
+    {
+        _suppressOsLabelsChange = true;
+        MacLabelsSegment.IsChecked = useMac;
+        WinLabelsSegment.IsChecked = !useMac;
+        _suppressOsLabelsChange = false;
+    }
 
     private void UpdateSafetyUi()
     {
@@ -456,14 +474,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void ReadOnlyToggle_Toggled(object sender, RoutedEventArgs e)
+    private async void ReadOnlySegment_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_initialized || _suppressReadOnlyChange)
+        if (!_initialized || _suppressReadOnlyChange || sender is not RadioButton rb || rb.IsChecked != true)
         {
             return;
         }
 
-        bool nextReadOnly = IsReadOnlyActive;
+        bool nextReadOnly = rb == ReadOnlySegment;
         if (nextReadOnly)
         {
             StopUnlockPolling(clearHighlights: true);
@@ -493,9 +511,7 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                _suppressReadOnlyChange = true;
-                ReadOnlyToggle.IsOn = !nextReadOnly;
-                _suppressReadOnlyChange = false;
+                SetReadOnlyUiState(!nextReadOnly);
                 StatusText.Text = $"Could not update Read-Only Safety: {ex.Message}";
                 UpdateSafetyUi();
                 QueueFocusMatrixSinkIfActive();
@@ -509,6 +525,11 @@ public sealed partial class MainWindow : Window
             : (_isMockSession
                 ? "Editing enabled on Virtual Test Keyboard."
                 : "Editing enabled on connected keyboard. Clicks on keycodes write immediately.");
+        QueueFocusMatrixSinkIfActive();
+    }
+
+    private void ToolbarSegmentedItem_Click(object sender, RoutedEventArgs e)
+    {
         QueueFocusMatrixSinkIfActive();
     }
 
@@ -748,10 +769,8 @@ public sealed partial class MainWindow : Window
             _lastMatrixPressed.Clear();
             _lastMatrixTestedCount = -1;
 
-            // Sync Read-Only toggle from Rust's authoritative state (ON for real USB, OFF for virtual).
-            _suppressReadOnlyChange = true;
-            ReadOnlyToggle.IsOn = activeOpened.ReadOnly;
-            _suppressReadOnlyChange = false;
+            // Sync Read-Only control from Rust's authoritative state (ON for real USB, OFF for virtual).
+            SetReadOnlyUiState(activeOpened.ReadOnly);
 
             InitLayoutOptionValues(activeOpened.Snapshot);
             BuildLayerButtons(activeOpened.Snapshot.Layers);
@@ -782,7 +801,7 @@ public sealed partial class MainWindow : Window
                 _keycodeCatalog,
                 _sessionLock,
                 IsReadOnlyActive,
-                OsLabelsToggle.IsOn);
+                IsMacLabelsActive);
 
             LightingEditor.SetSession(
                 activeOpened.SessionId,
@@ -797,7 +816,7 @@ public sealed partial class MainWindow : Window
                 _keycodeCatalog,
                 _sessionLock,
                 IsReadOnlyActive,
-                OsLabelsToggle.IsOn);
+                IsMacLabelsActive);
 
             QmkSettingsView.SetSession(
                 activeOpened.SessionId,

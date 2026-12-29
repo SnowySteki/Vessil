@@ -1,7 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Vessil.WinUi.Controls;
 using Vessil.WinUi.Native;
 
@@ -38,28 +37,34 @@ public sealed partial class MainWindow
         for (int layer = 0; layer < layerCount; layer++)
         {
             int capturedLayer = layer;
-            var button = new ToggleButton
+            var button = new RadioButton
             {
                 Content = layer.ToString(),
-                IsChecked = layer == _activeLayer,
-                MinWidth = 36,
-                Padding = new Thickness(8, 4, 8, 4)
+                GroupName = "KeymapLayers",
+                Style = ThemeStyles.Get("SegmentedItemStyle"),
+                MinWidth = 32,
+                Padding = new Thickness(10, 0, 10, 0),
+                IsChecked = layer == _activeLayer
             };
             ToolTipService.SetToolTip(button, $"Show Layer {layer}");
-            button.Click += (_, _) => SelectLayer(capturedLayer);
+            button.Checked += (_, _) => SelectLayer(capturedLayer);
             LayerButtonsPanel.Children.Add(button);
         }
     }
 
     private void SelectLayer(int layer)
     {
-        _activeLayer = layer;
-        for (int i = 0; i < LayerButtonsPanel.Children.Count; i++)
+        if (_activeLayer == layer)
         {
-            if (LayerButtonsPanel.Children[i] is ToggleButton tb)
-            {
-                tb.IsChecked = i == layer;
-            }
+            return;
+        }
+        _activeLayer = layer;
+        if (layer >= 0
+            && layer < LayerButtonsPanel.Children.Count
+            && LayerButtonsPanel.Children[layer] is RadioButton rb
+            && rb.IsChecked != true)
+        {
+            rb.IsChecked = true;
         }
         KeyboardCanvas.SetLayer(layer);
     }
@@ -206,7 +211,7 @@ public sealed partial class MainWindow
 
     private void RefreshPaletteItems()
     {
-        bool useMac = OsLabelsToggle.IsOn;
+        bool useMac = IsMacLabelsActive;
         string query = (PaletteSearchBox.Text ?? string.Empty).Trim();
         CategoryButtonsPanel.Opacity = !string.IsNullOrEmpty(query) ? 0.55 : 1.0;
 
@@ -404,15 +409,16 @@ public sealed partial class MainWindow
             || entry.Aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void OsLabelsToggle_Toggled(object sender, RoutedEventArgs e)
+    private void OsLabelsSegment_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_initialized)
+        if (!_initialized || _suppressOsLabelsChange || sender is not RadioButton rb || rb.IsChecked != true)
         {
             return;
         }
-        KeyboardCanvas.UseMacLabels = OsLabelsToggle.IsOn;
-        MacroEditor.SetUseMacLabels(OsLabelsToggle.IsOn);
-        DynamicEntriesView.SetUseMacLabels(OsLabelsToggle.IsOn);
+        bool useMac = rb == MacLabelsSegment;
+        KeyboardCanvas.UseMacLabels = useMac;
+        MacroEditor.SetUseMacLabels(useMac);
+        DynamicEntriesView.SetUseMacLabels(useMac);
         RefreshPaletteItems();
         PersistCurrentSettings();
     }
