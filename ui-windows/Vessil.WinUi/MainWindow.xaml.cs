@@ -827,8 +827,10 @@ public sealed partial class MainWindow : Window
             LightingEditor.SetSession(
                 activeOpened.SessionId,
                 activeOpened.Snapshot,
+                _selectedLayoutOptions,
                 _sessionLock,
-                IsReadOnlyActive);
+                IsReadOnlyActive,
+                IsMacLabelsActive);
 
             DynamicEntriesView.SetSession(
                 CurrentDynamicKind(),

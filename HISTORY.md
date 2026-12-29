@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Redesigned the Lighting tab with a frameless live keyboard glow preview above a unified bottom card featuring a clickable Effects sidebar, Brightness/Speed percentage sliders, quick color presets, `#HEX` input, inline Hue/Saturation color spectrum, and a built-in Save Lighting button.
 - 2026-12-29 — Stretched Lighting tab cards up to `720px` so the Effect dropdown and Brightness/Speed sliders are wide and easy to use, fixed empty Color swatch buttons (`HorizontalContentAlignment`/`VerticalContentAlignment="Stretch"`) on both VialRGB and RGBLight cards, and moved Read-Only banner spacing onto the collapsible banner.
 - 2026-12-29 — Aligned the Macro card top gap with other tabs (moved banner spacing onto the collapsible banner) and removed extra right space and extra toggle height from the Keymap Layer card (`LayerAndLayoutCard`).
 - 2026-12-29 — Locked the Keycode Palette Card height to the category sidebar so the sidebar never scrolls or leaves extra bottom space, giving all remaining vertical room to the keyboard canvas.

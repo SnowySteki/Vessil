@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Vessil.WinUi.Native;
+using Windows.UI;
 
 namespace Vessil.WinUi.Controls;
 
@@ -16,6 +17,19 @@ public sealed class SelectedKeyInfo : EventArgs
     public required string SlotLabel { get; init; }
     public required KeycodeLabelDto Keycode { get; init; }
 }
+
+public enum LightingPreviewKind
+{
+    Off,
+    SolidColor,
+    Rainbow,
+    BacklightWhite
+}
+
+public sealed record LightingPreviewState(
+    LightingPreviewKind Kind,
+    Color Color,
+    double Brightness);
 
 /// <summary>
 /// Draws a Vial keyboard layout (standard keys, wide/stepped keys, rotated split clusters,
@@ -37,6 +51,10 @@ public sealed partial class KeyboardCanvasControl : UserControl
     private KeyGeometryDto? _selectedGeometry;
     private bool _useMacLabels;
     private bool _matrixMode;
+    private bool _lightingPreviewMode;
+    private LightingPreviewState? _lightingPreview;
+    private double _layoutMinX;
+    private double _layoutSpanX = 1.0;
 
     private readonly HashSet<(byte Row, byte Col)> _highlightedKeys = [];
     private readonly Dictionary<(byte Row, byte Col), List<KeyVisual>> _keyVisuals = [];
@@ -80,6 +98,13 @@ public sealed partial class KeyboardCanvasControl : UserControl
     {
         InitializeComponent();
         CacheStyles();
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_lightingPreviewMode)
+            {
+                ApplyKeyStates();
+            }
+        };
     }
 
     private void CacheStyles()
@@ -172,6 +197,31 @@ public sealed partial class KeyboardCanvasControl : UserControl
         _selectedGeometry = null;
         _selectedElement = null;
         RenderKeyboard();
+    }
+
+    /// <summary>
+    /// Enables or disables read-only live lighting glow preview mode.
+    /// </summary>
+    public void SetLightingPreviewMode(bool enabled)
+    {
+        if (_lightingPreviewMode == enabled)
+        {
+            return;
+        }
+        _lightingPreviewMode = enabled;
+        _selectedGeometry = null;
+        _selectedElement = null;
+        _hoveredElement = null;
+        RenderKeyboard();
+    }
+
+    /// <summary>
+    /// Updates keycap glow tints in place without rebuilding the visual tree.
+    /// </summary>
+    public void UpdateLightingPreview(LightingPreviewState? preview)
+    {
+        _lightingPreview = preview;
+        ApplyKeyStates();
     }
 
     /// <summary>
@@ -298,6 +348,8 @@ public sealed partial class KeyboardCanvasControl : UserControl
             }
         }
 
+        _layoutMinX = minX;
+        _layoutSpanX = Math.Max(0.5, maxX - minX);
         double offsetX = -minX * UnitPx + CanvasPaddingPx;
         double offsetY = -minY * UnitPx + CanvasPaddingPx;
         KeyCanvas.Width = Math.Max(120, (maxX - minX) * UnitPx + CanvasPaddingPx * 2);
@@ -328,6 +380,12 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
     private void ApplyKeyStates()
     {
+        if (_lightingPreviewMode)
+        {
+            ApplyLightingPreviewStates();
+            return;
+        }
+
         foreach (KeyValuePair<(byte Row, byte Col), List<KeyVisual>> item in _keyVisuals)
         {
             (byte row, byte col) = item.Key;
@@ -515,7 +573,11 @@ public sealed partial class KeyboardCanvasControl : UserControl
         }
         list.Add(new KeyVisual(border, textBlock, key, slotLabel));
 
-        if (_matrixMode)
+        if (_lightingPreviewMode)
+        {
+            border.IsHitTestVisible = false;
+        }
+        else if (_matrixMode)
         {
             ToolTipService.SetToolTip(border, $"Matrix {slotLabel}");
             border.PointerPressed += (_, _) => MatrixKeyClicked?.Invoke(this, (row, col));
@@ -593,15 +655,23 @@ public sealed partial class KeyboardCanvasControl : UserControl
 
         _encoderVisuals.Add(new EncoderVisual(border, keycodeText, key, slotLabel));
 
-        ToolTipService.SetToolTip(border, $"{keycode.QmkId} (0x{keycode.Code:X4}) — {slotLabel}");
-        WireInteractiveKey(border, key, "Rotary Encoder", slotLabel);
+        if (_lightingPreviewMode)
+        {
+            border.IsHitTestVisible = false;
+        }
+        else
+        {
+            ToolTipService.SetToolTip(border, $"{keycode.QmkId} (0x{keycode.Code:X4}) — {slotLabel}");
+            WireInteractiveKey(border, key, "Rotary Encoder", slotLabel);
+        }
         ApplyRotation(border, key, key.X, key.Y);
 
         Canvas.SetLeft(border, left);
         Canvas.SetTop(border, top);
         KeyCanvas.Children.Add(border);
 
-        if (_selectedGeometry is not null
+        if (!_lightingPreviewMode
+            && _selectedGeometry is not null
             && _selectedGeometry.EncoderIndex == encIdx
             && _selectedGeometry.EncoderDir == encDir)
         {
@@ -743,6 +813,106 @@ public sealed partial class KeyboardCanvasControl : UserControl
         }
 
         return new KeycodeLabelDto { Code = 0, QmkId = "KC_NO", Label = string.Empty };
+    }
+
+    private void ApplyLightingPreviewStates()
+    {
+        bool off = _lightingPreview is null
+            || _lightingPreview.Kind == LightingPreviewKind.Off
+            || _lightingPreview.Brightness <= 0.005;
+
+        if (off)
+        {
+            foreach (List<KeyVisual> list in _keyVisuals.Values)
+            {
+                foreach (KeyVisual vis in list)
+                {
+                    vis.Border.ClearValue(Border.BackgroundProperty);
+                    vis.Border.ClearValue(Border.BorderBrushProperty);
+                    vis.Border.ClearValue(Border.BorderThicknessProperty);
+                    ApplyBorderStyle(vis.Border, _styleKeyDefault);
+                    vis.Border.Opacity = 0.65;
+                    vis.Text.ClearValue(TextBlock.ForegroundProperty);
+                    ApplyTextStyle(vis.Text, _styleTextPrimary);
+                }
+            }
+
+            foreach (EncoderVisual enc in _encoderVisuals)
+            {
+                enc.Border.ClearValue(Border.BackgroundProperty);
+                enc.Border.ClearValue(Border.BorderBrushProperty);
+                enc.Border.ClearValue(Border.BorderThicknessProperty);
+                ApplyBorderStyle(enc.Border, _styleEncDefault);
+                enc.Border.Opacity = 0.65;
+            }
+            return;
+        }
+
+        bool isLight = ActualTheme == ElementTheme.Light;
+        double b = Math.Clamp(_lightingPreview!.Brightness, 0.0, 1.0);
+        byte fillAlpha = (byte)Math.Clamp(Math.Round((isLight ? 20.0 : 24.0) + b * (isLight ? 68.0 : 76.0)), 0, 255);
+        byte strokeAlpha = (byte)Math.Clamp(Math.Round(80.0 + b * 175.0), 0, 255);
+
+        Color ResolvePreviewColor(KeyGeometryDto geo) => _lightingPreview.Kind switch
+        {
+            LightingPreviewKind.SolidColor => _lightingPreview.Color,
+            LightingPreviewKind.BacklightWhite => isLight
+                ? Color.FromArgb(255, 0, 120, 212)
+                : Color.FromArgb(255, 224, 240, 255),
+            LightingPreviewKind.Rainbow => HsvToColor(
+                Math.Clamp((geo.X + geo.Width * 0.5 - _layoutMinX) / _layoutSpanX, 0.0, 1.0) * 360.0,
+                0.90,
+                1.0),
+            _ => _lightingPreview.Color
+        };
+
+        foreach (List<KeyVisual> list in _keyVisuals.Values)
+        {
+            foreach (KeyVisual vis in list)
+            {
+                Color c = ResolvePreviewColor(vis.Geometry);
+                vis.Border.Opacity = 1.0;
+                vis.Border.Background = new SolidColorBrush(Color.FromArgb(fillAlpha, c.R, c.G, c.B));
+                vis.Border.BorderBrush = new SolidColorBrush(Color.FromArgb(strokeAlpha, c.R, c.G, c.B));
+                vis.Border.BorderThickness = new Thickness(2);
+                ApplyTextStyle(vis.Text, _styleTextPrimary);
+            }
+        }
+
+        foreach (EncoderVisual enc in _encoderVisuals)
+        {
+            Color c = ResolvePreviewColor(enc.Geometry);
+            enc.Border.Opacity = 1.0;
+            enc.Border.Background = new SolidColorBrush(Color.FromArgb(fillAlpha, c.R, c.G, c.B));
+            enc.Border.BorderBrush = new SolidColorBrush(Color.FromArgb(strokeAlpha, c.R, c.G, c.B));
+            enc.Border.BorderThickness = new Thickness(2);
+        }
+    }
+
+    private static Color HsvToColor(double hueDeg, double sat, double val)
+    {
+        double hd = hueDeg % 360.0;
+        if (hd < 0.0)
+        {
+            hd += 360.0;
+        }
+        double c = val * sat;
+        double x = c * (1.0 - Math.Abs((hd / 60.0) % 2.0 - 1.0));
+        double m = val - c;
+        (double r, double g, double b) = hd switch
+        {
+            < 60 => (c, x, 0.0),
+            < 120 => (x, c, 0.0),
+            < 180 => (0.0, c, x),
+            < 240 => (0.0, x, c),
+            < 300 => (x, 0.0, c),
+            _ => (c, 0.0, x)
+        };
+        return Color.FromArgb(
+            255,
+            (byte)Math.Clamp(Math.Round((r + m) * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round((g + m) * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round((b + m) * 255.0), 0, 255));
     }
 
     private static void ApplyBorderStyle(Border border, Style? next)

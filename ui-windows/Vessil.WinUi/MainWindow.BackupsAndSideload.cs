@@ -159,6 +159,7 @@ public sealed partial class MainWindow
             MacroEditor.UpdateFromSnapshot(result.Snapshot);
             DynamicEntriesView.UpdateFromSnapshot(result.Snapshot);
             QmkSettingsView.UpdateFromSnapshot(result.Snapshot);
+            LightingEditor.UpdateSnapshot(result.Snapshot, _selectedLayoutOptions);
 
             RestoreSummaryDto s = result.Summary;
             List<string> parts =

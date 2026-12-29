@@ -120,6 +120,7 @@ public sealed partial class MainWindow
                     _selectedLayoutOptions[optIndex] = toggle.IsOn ? 1 : 0;
                     KeyboardCanvas.SetLayoutOptions(_selectedLayoutOptions);
                     MatrixCanvas.SetLayoutOptions(_selectedLayoutOptions);
+                    LightingEditor.SetLayoutOptions(_selectedLayoutOptions);
                     await PersistLayoutOptionsIfEditableAsync();
                 };
                 row.Children.Add(toggle);
@@ -158,6 +159,7 @@ public sealed partial class MainWindow
                         _selectedLayoutOptions[optIndex] = combo.SelectedIndex;
                         KeyboardCanvas.SetLayoutOptions(_selectedLayoutOptions);
                         MatrixCanvas.SetLayoutOptions(_selectedLayoutOptions);
+                        LightingEditor.SetLayoutOptions(_selectedLayoutOptions);
                         await PersistLayoutOptionsIfEditableAsync();
                     }
                 };
@@ -462,6 +464,7 @@ public sealed partial class MainWindow
         KeyboardCanvas.UseMacLabels = useMac;
         MacroEditor.SetUseMacLabels(useMac);
         DynamicEntriesView.SetUseMacLabels(useMac);
+        LightingEditor.SetUseMacLabels(useMac);
         RefreshPaletteItems();
         PersistCurrentSettings();
     }
@@ -568,6 +571,7 @@ public sealed partial class MainWindow
             };
             UpdateSelectedKeyBanner(_selectedKeyInfo);
             KeyboardCanvas.UpdateSnapshot(_currentSnapshot, preserveSelection: true);
+            LightingEditor.UpdateSnapshot(_currentSnapshot);
             StatusText.Text = $"Set {_selectedKeyInfo.SlotLabel} (Layer {layer}) to {updatedLabel.QmkId}.";
         }
         catch (Exception ex)
