@@ -108,9 +108,11 @@ public sealed partial class MainWindow
                     OnContent = opt.Choices.Count > 1 ? opt.Choices[1] : "On",
                     OffContent = opt.Choices.Count > 0 ? opt.Choices[0] : "Off",
                     MinWidth = 0,
+                    MinHeight = 0,
                     Padding = new Thickness(0),
                     FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center
                 };
                 AutomationProperties.SetName(toggle, opt.Name);
                 toggle.Toggled += async (_, _) =>

@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Aligned the Macro card top gap with other tabs (moved banner spacing onto the collapsible banner) and removed extra right space and extra toggle height from the Keymap Layer card (`LayerAndLayoutCard`).
 - 2026-12-29 — Locked the Keycode Palette Card height to the category sidebar so the sidebar never scrolls or leaves extra bottom space, giving all remaining vertical room to the keyboard canvas.
 - 2026-12-29 — Removed the divider left of the Settings button, merged Layer and layout options into one card, fixed the unlock countdown column width so the progress bar stays steady, redesigned Macros, Tap Dance, Combos, Key Overrides, Alt Repeat, and QMK Settings into single-card sidebar editors, and switched Matrix Tester pressed/tested keycaps from green to accent blue.
 - 2026-12-29 — Fixed `LayoutOptionsCard` ("Split Bottom Right") to hug its content on a single horizontal row matching Figma, converted Lock/Unlock into a segmented control, and moved Theme and Backdrop selectors into a top-bar Settings gear popover.
