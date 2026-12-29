@@ -108,21 +108,28 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <StackPanel Grid.Row="0" Spacing="6">
-                                <Border
-                                    x:Name="ZoneSwitcherBorder"
-                                    Style="{StaticResource SegmentedRailStyle}"
-                                    Visibility="Collapsed">
-                                    <Grid x:Name="ZoneSwitcherGrid" ColumnSpacing="2" />
-                                </Border>
-                                <TextBlock
-                                    x:Name="EffectsSidebarHeader"
-                                    Text="Effects"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    Margin="12,2,8,0"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
+                            <Border
+                                x:Name="EffectsSidebarHeaderBorder"
+                                Grid.Row="0"
+                                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="4,0,4,8">
+                                <StackPanel Spacing="6">
+                                    <Border
+                                        x:Name="ZoneSwitcherBorder"
+                                        Style="{StaticResource SegmentedRailStyle}"
+                                        Visibility="Collapsed">
+                                        <Grid x:Name="ZoneSwitcherGrid" ColumnSpacing="2" />
+                                    </Border>
+                                    <TextBlock
+                                        x:Name="EffectsSidebarHeader"
+                                        Text="Effects"
+                                        FontSize="14"
+                                        FontWeight="SemiBold"
+                                        Margin="4,2,0,0"
+                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+                            </Border>
 
                             <ScrollViewer
                                 x:Name="EffectsListScroll"
@@ -309,13 +316,14 @@
                             <Border
                                 x:Name="ColorSpectrumFrame"
                                 Grid.Column="1"
-                                CornerRadius="8"
+                                CornerRadius="6"
                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                 BorderThickness="1"
+                                HorizontalAlignment="Center"
                                 VerticalAlignment="Center">
                                 <primitives:ColorSpectrum
                                     x:Name="InlineColorSpectrum"
-                                    Width="220"
+                                    Width="184"
                                     Height="184"
                                     Shape="Box"
                                     Components="HueSaturation"

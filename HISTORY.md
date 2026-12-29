@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Polished the Lighting tab by styling the `"Effects"` sidebar heading like a clear section header with a bottom divider and sizing the inline color spectrum to a true `184x184` square so its border fits snugly without empty side gaps.
 - 2026-12-29 — Redesigned the Lighting tab with a frameless live keyboard glow preview above a unified bottom card featuring a clickable Effects sidebar, Brightness/Speed percentage sliders, quick color presets, `#HEX` input, inline Hue/Saturation color spectrum, and a built-in Save Lighting button.
 - 2026-12-29 — Stretched Lighting tab cards up to `720px` so the Effect dropdown and Brightness/Speed sliders are wide and easy to use, fixed empty Color swatch buttons (`HorizontalContentAlignment`/`VerticalContentAlignment="Stretch"`) on both VialRGB and RGBLight cards, and moved Read-Only banner spacing onto the collapsible banner.
 - 2026-12-29 — Aligned the Macro card top gap with other tabs (moved banner spacing onto the collapsible banner) and removed extra right space and extra toggle height from the Keymap Layer card (`LayerAndLayoutCard`).
