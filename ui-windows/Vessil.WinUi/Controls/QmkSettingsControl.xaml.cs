@@ -77,7 +77,8 @@ public sealed partial class QmkSettingsControl : UserControl
         _draftValues.Clear();
         CategoryListPanel.Children.Clear();
         _categoryButtons.Clear();
-        FieldsPanel.Children.Clear();
+        FieldsGrid.Children.Clear();
+        FieldsGrid.RowDefinitions.Clear();
         EditorCard.Visibility = Visibility.Collapsed;
         UnsupportedCard.Visibility = Visibility.Visible;
         UpdateButtonStates();
@@ -176,7 +177,8 @@ public sealed partial class QmkSettingsControl : UserControl
 
     private void RebuildFields()
     {
-        FieldsPanel.Children.Clear();
+        FieldsGrid.Children.Clear();
+        FieldsGrid.RowDefinitions.Clear();
         if (_selectedTabIndex < 0 || _selectedTabIndex >= _visibleTabs.Count)
         {
             return;
@@ -207,7 +209,7 @@ public sealed partial class QmkSettingsControl : UserControl
                     UpdateCategoryDirtyMarkers();
                     UpdateButtonStates();
                 };
-                FieldsPanel.Children.Add(BuildSettingRow(field.Title, sw));
+                AddSettingRow(field.Title, sw);
             }
             else if (field.FieldType == "integer")
             {
@@ -222,7 +224,7 @@ public sealed partial class QmkSettingsControl : UserControl
                     SmallChange = 1,
                     LargeChange = 10,
                     Value = current,
-                    HorizontalAlignment = HorizontalAlignment.Stretch
+                    HorizontalAlignment = HorizontalAlignment.Left
                 };
                 AutomationProperties.SetName(num, field.Title);
                 num.ValueChanged += (_, args) =>
@@ -239,16 +241,15 @@ public sealed partial class QmkSettingsControl : UserControl
                         UpdateButtonStates();
                     }
                 };
-                FieldsPanel.Children.Add(BuildSettingRow(field.Title, num));
+                AddSettingRow(field.Title, num);
             }
         }
     }
 
-    private static Grid BuildSettingRow(string title, FrameworkElement control)
+    private void AddSettingRow(string title, FrameworkElement control)
     {
-        var grid = new Grid { ColumnSpacing = 12, MinHeight = 32 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        int rowIndex = FieldsGrid.RowDefinitions.Count;
+        FieldsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto, MinHeight = 32 });
 
         var lbl = new TextBlock
         {
@@ -258,11 +259,12 @@ public sealed partial class QmkSettingsControl : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Style = ThemeStyles.Get("PrimaryTextStyle")
         };
+        Grid.SetRow(lbl, rowIndex);
         Grid.SetColumn(lbl, 0);
+        Grid.SetRow(control, rowIndex);
         Grid.SetColumn(control, 1);
-        grid.Children.Add(lbl);
-        grid.Children.Add(control);
-        return grid;
+        FieldsGrid.Children.Add(lbl);
+        FieldsGrid.Children.Add(control);
     }
 
     private bool HasDirtyChanges =>
