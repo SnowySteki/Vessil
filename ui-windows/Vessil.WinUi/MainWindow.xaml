@@ -458,8 +458,8 @@
             <Grid x:Name="KeymapView" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="1.05*" />
-                    <RowDefinition Height="1*" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <!-- Layers + Layout options bar -->
@@ -527,7 +527,7 @@
                 </Grid>
 
                 <!-- Keyboard canvas (frameless, sits directly on window backdrop) -->
-                <Grid Grid.Row="1" MinHeight="200">
+                <Grid Grid.Row="1" MinHeight="80">
                     <controls:KeyboardCanvasControl
                         x:Name="KeyboardCanvas"
                         KeySelected="KeyboardCanvas_KeySelected" />
@@ -564,11 +564,11 @@
                     </Border>
                 </Grid>
 
-                <!-- Searchable categorized keycode palette (responsive no-scroll grid) -->
+                <!-- Searchable categorized keycode palette (fixed height matching category sidebar) -->
                 <Border
+                    x:Name="KeycodePaletteCard"
                     Grid.Row="2"
                     Padding="12,10"
-                    MinHeight="220"
                     CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -576,7 +576,7 @@
                     <Grid RowSpacing="8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <Border
@@ -658,20 +658,25 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <!-- Windows 11-style vertical category sidebar -->
+                            <!-- Windows 11-style vertical category sidebar (drives the card's fixed height; never scrolls) -->
                             <Border
                                 Grid.Column="0"
                                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                                 BorderThickness="0,0,1,0"
                                 Padding="0,0,10,0">
-                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="CategoryButtonsPanel" Orientation="Vertical" Spacing="2" />
-                                </ScrollViewer>
+                                <StackPanel
+                                    x:Name="CategoryButtonsPanel"
+                                    Orientation="Vertical"
+                                    Spacing="2"
+                                    VerticalAlignment="Top"
+                                    SizeChanged="CategoryButtonsPanel_SizeChanged" />
                             </Border>
 
                             <ScrollViewer
                                 x:Name="PaletteScrollViewer"
                                 Grid.Column="1"
+                                Height="254"
+                                VerticalAlignment="Top"
                                 HorizontalScrollBarVisibility="Disabled"
                                 VerticalScrollBarVisibility="Disabled"
                                 SizeChanged="PaletteScrollViewer_SizeChanged">

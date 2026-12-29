@@ -309,6 +309,16 @@ public sealed partial class MainWindow
         LayoutPaletteGrid(forceRelayout: true);
     }
 
+    // Keep the keycode grid pane locked to the sidebar's exact height so the card never grows or leaves empty space below the categories.
+    private void CategoryButtonsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double sidebarHeight = e.NewSize.Height;
+        if (sidebarHeight > 0 && Math.Abs(PaletteScrollViewer.Height - sidebarHeight) > 0.5)
+        {
+            PaletteScrollViewer.Height = sidebarHeight;
+        }
+    }
+
     private void PaletteScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         LayoutPaletteGrid(forceRelayout: false);
