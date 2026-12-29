@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -389,7 +388,6 @@ public sealed partial class DynamicEntriesControl : UserControl
         EditorFieldsPanel.Children.Add(BuildModMaskRow("Suppressed Mods", () => ko.SuppressedMods, v => ko.SuppressedMods = v));
 
         var optsStack = new StackPanel { Spacing = 8 };
-        optsStack.Children.Add(new TextBlock { Text = "Options", FontSize = 12, FontWeight = FontWeights.SemiBold });
         foreach ((byte mask, string label, string tip) in KeyOverrideOptions)
         {
             var sw = new ToggleSwitch
@@ -407,6 +405,7 @@ public sealed partial class DynamicEntriesControl : UserControl
             };
             optsStack.Children.Add(sw);
         }
+        EditorFieldsPanel.Children.Add(BuildSectionDivider());
         EditorFieldsPanel.Children.Add(optsStack);
     }
 
@@ -431,7 +430,6 @@ public sealed partial class DynamicEntriesControl : UserControl
         EditorFieldsPanel.Children.Add(BuildModMaskRow("Allowed Mods", () => arep.AllowedMods, v => arep.AllowedMods = v));
 
         var optsStack = new StackPanel { Spacing = 8 };
-        optsStack.Children.Add(new TextBlock { Text = "Options", FontSize = 12, FontWeight = FontWeights.SemiBold });
         foreach ((byte mask, string label, string tip) in AltRepeatOptions)
         {
             var sw = new ToggleSwitch
@@ -449,6 +447,7 @@ public sealed partial class DynamicEntriesControl : UserControl
             };
             optsStack.Children.Add(sw);
         }
+        EditorFieldsPanel.Children.Add(BuildSectionDivider());
         EditorFieldsPanel.Children.Add(optsStack);
     }
 
@@ -521,6 +520,12 @@ public sealed partial class DynamicEntriesControl : UserControl
             Content = panel
         });
     }
+
+    // 1px theme-aware divider separating key/modifier fields from option toggles.
+    private static Border BuildSectionDivider() => new()
+    {
+        Style = ThemeStyles.Get("HorizontalDividerStyle")
+    };
 
     private static FrameworkElement WrapLabeledRow(string label, FrameworkElement control)
     {
