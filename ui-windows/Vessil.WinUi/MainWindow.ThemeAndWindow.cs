@@ -226,6 +226,22 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("Matrix Tester keyboard isolation did not deactivate.");
             }
 
+            // Ensure compact layout option ToggleSwitches are not stretched to WinUI's 154px default MinWidth.
+            ToggleSwitch? layoutToggle = LayoutOptionsPanel.Children
+                .OfType<Panel>()
+                .SelectMany(panel => panel.Children)
+                .OfType<ToggleSwitch>()
+                .FirstOrDefault();
+            if (layoutToggle is null)
+            {
+                throw new InvalidOperationException("Expected a layout option ToggleSwitch on the Keymap tab in mock mode.");
+            }
+            if (layoutToggle.MinWidth != 0 || layoutToggle.ActualWidth <= 0 || layoutToggle.ActualWidth >= 120)
+            {
+                throw new InvalidOperationException(
+                    $"Layout option ToggleSwitch width check failed: MinWidth={layoutToggle.MinWidth}, ActualWidth={layoutToggle.ActualWidth:F1}.");
+            }
+
             PersistCurrentSettings(immediate: true);
             WriteSmokeReport(coreVersion, themeCyclesOk: true, error: null);
         }
