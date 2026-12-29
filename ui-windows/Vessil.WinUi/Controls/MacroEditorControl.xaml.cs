@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Vessil.WinUi.Native;
@@ -526,14 +527,14 @@ public sealed partial class MacroEditorControl : UserControl
         };
         var num = new NumberBox
         {
+            Style = ThemeStyles.Get("UnifiedStepperStyle"),
             Minimum = 0,
             Maximum = 64000,
             SmallChange = 10,
             LargeChange = 100,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Value = action.Ms ?? 0,
-            Width = 140
+            Value = action.Ms ?? 0
         };
+        AutomationProperties.SetName(num, "Delay in milliseconds");
         num.ValueChanged += (_, args) =>
         {
             if (double.IsNaN(args.NewValue))

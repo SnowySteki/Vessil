@@ -395,6 +395,27 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <!-- Keep every ToggleSwitch 32px tall (6 + 20 + 6) to match steppers, buttons, and segmented rails -->
+            <x:Double x:Key="ToggleSwitchPreContentMargin">6</x:Double>
+            <x:Double x:Key="ToggleSwitchPostContentMargin">6</x:Double>
+
+            <Style x:Key="UnifiedToggleSwitchStyle" TargetType="ToggleSwitch">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="UnifiedStepperStyle" TargetType="NumberBox">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Width" Value="160" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="SpinButtonPlacementMode" Value="Inline" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
             <Style x:Key="PrimaryTextStyle" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
             </Style>

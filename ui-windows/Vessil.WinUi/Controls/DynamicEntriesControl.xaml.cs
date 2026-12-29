@@ -1,6 +1,9 @@
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Vessil.WinUi.Native;
 
 namespace Vessil.WinUi.Controls;
@@ -289,14 +292,14 @@ public sealed partial class DynamicEntriesControl : UserControl
 
         var termBox = new NumberBox
         {
+            Style = ThemeStyles.Get("UnifiedStepperStyle"),
             Minimum = 0,
             Maximum = 10000,
             SmallChange = 10,
             LargeChange = 50,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Value = td.TappingTerm,
-            Width = 160
+            Value = td.TappingTerm
         };
+        AutomationProperties.SetName(termBox, "Tapping Term");
         termBox.ValueChanged += (_, args) =>
         {
             if (double.IsNaN(args.NewValue))
@@ -307,23 +310,21 @@ public sealed partial class DynamicEntriesControl : UserControl
             UpdateSaveState();
         };
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(new TextBlock
+        var termPanel = new StackPanel
         {
-            Text = "Tapping Term",
-            Width = 160,
-            FontSize = 12,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
             VerticalAlignment = VerticalAlignment.Center
-        });
-        row.Children.Add(termBox);
-        row.Children.Add(new TextBlock
+        };
+        termPanel.Children.Add(termBox);
+        termPanel.Children.Add(new TextBlock
         {
             Text = "ms",
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Style = ThemeStyles.Get("SecondaryTextStyle")
         });
-        EditorFieldsPanel.Children.Add(row);
+        EditorFieldsPanel.Children.Add(WrapLabeledRow("Tapping Term", termPanel));
     }
 
     private void BuildComboFields(ComboEntryDto combo)
@@ -337,19 +338,14 @@ public sealed partial class DynamicEntriesControl : UserControl
 
     private void BuildKeyOverrideFields(KeyOverrideEntryDto ko)
     {
-        var enabled = new ToggleSwitch
-        {
-            Header = "Enabled",
-            IsOn = (ko.Options & (1 << 7)) != 0,
-            OnContent = "On",
-            OffContent = "Off"
-        };
-        enabled.Toggled += (_, _) =>
-        {
-            ko.Options = enabled.IsOn ? (byte)(ko.Options | (1 << 7)) : (byte)(ko.Options & ~(1 << 7));
-            UpdateSaveState();
-        };
-        EditorFieldsPanel.Children.Add(enabled);
+        EditorFieldsPanel.Children.Add(BuildToggleRow(
+            "Enabled",
+            (ko.Options & (1 << 7)) != 0,
+            isOn =>
+            {
+                ko.Options = isOn ? (byte)(ko.Options | (1 << 7)) : (byte)(ko.Options & ~(1 << 7));
+                UpdateSaveState();
+            }));
 
         EditorFieldsPanel.Children.Add(BuildKeyRow("Trigger Key", ko.Trigger, k => ko.Trigger = k));
         EditorFieldsPanel.Children.Add(BuildKeyRow("Replacement Key", ko.Replacement, k => ko.Replacement = k));
@@ -387,68 +383,49 @@ public sealed partial class DynamicEntriesControl : UserControl
         EditorFieldsPanel.Children.Add(BuildModMaskRow("Negative Mods", () => ko.NegativeModMask, v => ko.NegativeModMask = v));
         EditorFieldsPanel.Children.Add(BuildModMaskRow("Suppressed Mods", () => ko.SuppressedMods, v => ko.SuppressedMods = v));
 
-        var optsStack = new StackPanel { Spacing = 8 };
+        EditorFieldsPanel.Children.Add(BuildSectionDivider());
         foreach ((byte mask, string label, string tip) in KeyOverrideOptions)
         {
-            var sw = new ToggleSwitch
-            {
-                Header = label,
-                IsOn = (ko.Options & mask) != 0,
-                OnContent = "On",
-                OffContent = "Off"
-            };
-            ToolTipService.SetToolTip(sw, tip);
-            sw.Toggled += (_, _) =>
-            {
-                ko.Options = sw.IsOn ? (byte)(ko.Options | mask) : (byte)(ko.Options & ~mask);
-                UpdateSaveState();
-            };
-            optsStack.Children.Add(sw);
+            EditorFieldsPanel.Children.Add(BuildToggleRow(
+                label,
+                (ko.Options & mask) != 0,
+                isOn =>
+                {
+                    ko.Options = isOn ? (byte)(ko.Options | mask) : (byte)(ko.Options & ~mask);
+                    UpdateSaveState();
+                },
+                tooltip: tip));
         }
-        EditorFieldsPanel.Children.Add(BuildSectionDivider());
-        EditorFieldsPanel.Children.Add(optsStack);
     }
 
     private void BuildAltRepeatFields(AltRepeatKeyEntryDto arep)
     {
-        var enabled = new ToggleSwitch
-        {
-            Header = "Enabled",
-            IsOn = (arep.Options & (1 << 3)) != 0,
-            OnContent = "On",
-            OffContent = "Off"
-        };
-        enabled.Toggled += (_, _) =>
-        {
-            arep.Options = enabled.IsOn ? (byte)(arep.Options | (1 << 3)) : (byte)(arep.Options & ~(1 << 3));
-            UpdateSaveState();
-        };
-        EditorFieldsPanel.Children.Add(enabled);
+        EditorFieldsPanel.Children.Add(BuildToggleRow(
+            "Enabled",
+            (arep.Options & (1 << 3)) != 0,
+            isOn =>
+            {
+                arep.Options = isOn ? (byte)(arep.Options | (1 << 3)) : (byte)(arep.Options & ~(1 << 3));
+                UpdateSaveState();
+            }));
 
         EditorFieldsPanel.Children.Add(BuildKeyRow("Last Pressed Key", arep.Keycode, k => arep.Keycode = k));
         EditorFieldsPanel.Children.Add(BuildKeyRow("Alternate Key", arep.AltKeycode, k => arep.AltKeycode = k));
         EditorFieldsPanel.Children.Add(BuildModMaskRow("Allowed Mods", () => arep.AllowedMods, v => arep.AllowedMods = v));
 
-        var optsStack = new StackPanel { Spacing = 8 };
+        EditorFieldsPanel.Children.Add(BuildSectionDivider());
         foreach ((byte mask, string label, string tip) in AltRepeatOptions)
         {
-            var sw = new ToggleSwitch
-            {
-                Header = label,
-                IsOn = (arep.Options & mask) != 0,
-                OnContent = "On",
-                OffContent = "Off"
-            };
-            ToolTipService.SetToolTip(sw, tip);
-            sw.Toggled += (_, _) =>
-            {
-                arep.Options = sw.IsOn ? (byte)(arep.Options | mask) : (byte)(arep.Options & ~mask);
-                UpdateSaveState();
-            };
-            optsStack.Children.Add(sw);
+            EditorFieldsPanel.Children.Add(BuildToggleRow(
+                label,
+                (arep.Options & mask) != 0,
+                isOn =>
+                {
+                    arep.Options = isOn ? (byte)(arep.Options | mask) : (byte)(arep.Options & ~mask);
+                    UpdateSaveState();
+                },
+                tooltip: tip));
         }
-        EditorFieldsPanel.Children.Add(BuildSectionDivider());
-        EditorFieldsPanel.Children.Add(optsStack);
     }
 
     private FrameworkElement BuildKeyRow(string label, KeycodeLabelDto current, Action<KeycodeLabelDto> setter)
@@ -527,9 +504,29 @@ public sealed partial class DynamicEntriesControl : UserControl
         Style = ThemeStyles.Get("HorizontalDividerStyle")
     };
 
-    private static FrameworkElement WrapLabeledRow(string label, FrameworkElement control)
+    private static FrameworkElement BuildToggleRow(string label, bool isOn, Action<bool> onToggled, string? tooltip = null)
     {
-        var grid = new Grid { ColumnSpacing = 12 };
+        var sw = new ToggleSwitch
+        {
+            Style = ThemeStyles.Get("UnifiedToggleSwitchStyle"),
+            IsOn = isOn,
+            OnContent = "On",
+            OffContent = "Off",
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetName(sw, label);
+        sw.Toggled += (_, _) => onToggled(sw.IsOn);
+        return WrapLabeledRow(label, sw, tooltip);
+    }
+
+    private static FrameworkElement WrapLabeledRow(string label, FrameworkElement control, string? tooltip = null)
+    {
+        var grid = new Grid { ColumnSpacing = 12, MinHeight = 32 };
+        if (!string.IsNullOrEmpty(tooltip))
+        {
+            grid.Background = new SolidColorBrush(Colors.Transparent);
+            ToolTipService.SetToolTip(grid, tooltip);
+        }
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -537,7 +534,9 @@ public sealed partial class DynamicEntriesControl : UserControl
         {
             Text = label,
             FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = ThemeStyles.Get("PrimaryTextStyle")
         };
         Grid.SetColumn(lbl, 0);
         Grid.SetColumn(control, 1);

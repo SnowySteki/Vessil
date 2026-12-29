@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Vessil.WinUi.Native;
 
@@ -192,11 +193,13 @@ public sealed partial class QmkSettingsControl : UserControl
                 uint mask = 1u << field.Bit;
                 var sw = new ToggleSwitch
                 {
-                    Header = field.Title,
+                    Style = ThemeStyles.Get("UnifiedToggleSwitchStyle"),
                     IsOn = (current & mask) != 0,
                     OnContent = "On",
-                    OffContent = "Off"
+                    OffContent = "Off",
+                    HorizontalAlignment = HorizontalAlignment.Left
                 };
+                AutomationProperties.SetName(sw, field.Title);
                 sw.Toggled += (_, _) =>
                 {
                     uint val = _draftValues.GetValueOrDefault(field.Qsid);
@@ -204,34 +207,24 @@ public sealed partial class QmkSettingsControl : UserControl
                     UpdateCategoryDirtyMarkers();
                     UpdateButtonStates();
                 };
-                FieldsPanel.Children.Add(sw);
+                FieldsPanel.Children.Add(BuildSettingRow(field.Title, sw));
             }
             else if (field.FieldType == "integer")
             {
                 uint current = _draftValues.GetValueOrDefault(field.Qsid);
                 long min = field.Min ?? 0;
                 long max = field.Max ?? 65535;
-                var grid = new Grid { ColumnSpacing = 12 };
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var lbl = new TextBlock
-                {
-                    Text = field.Title,
-                    FontSize = 12,
-                    TextWrapping = TextWrapping.Wrap,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
                 var num = new NumberBox
                 {
+                    Style = ThemeStyles.Get("UnifiedStepperStyle"),
                     Minimum = min,
                     Maximum = max,
                     SmallChange = 1,
                     LargeChange = 10,
-                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
                     Value = current,
-                    Width = 160
+                    HorizontalAlignment = HorizontalAlignment.Stretch
                 };
+                AutomationProperties.SetName(num, field.Title);
                 num.ValueChanged += (_, args) =>
                 {
                     if (double.IsNaN(args.NewValue))
@@ -246,13 +239,30 @@ public sealed partial class QmkSettingsControl : UserControl
                         UpdateButtonStates();
                     }
                 };
-                Grid.SetColumn(lbl, 0);
-                Grid.SetColumn(num, 1);
-                grid.Children.Add(lbl);
-                grid.Children.Add(num);
-                FieldsPanel.Children.Add(grid);
+                FieldsPanel.Children.Add(BuildSettingRow(field.Title, num));
             }
         }
+    }
+
+    private static Grid BuildSettingRow(string title, FrameworkElement control)
+    {
+        var grid = new Grid { ColumnSpacing = 12, MinHeight = 32 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+
+        var lbl = new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = ThemeStyles.Get("PrimaryTextStyle")
+        };
+        Grid.SetColumn(lbl, 0);
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(lbl);
+        grid.Children.Add(control);
+        return grid;
     }
 
     private bool HasDirtyChanges =>

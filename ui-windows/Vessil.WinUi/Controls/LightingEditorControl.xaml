@@ -262,9 +262,10 @@
                                     <ToggleSwitch
                                         x:Name="BacklightBreathingToggle"
                                         Grid.Column="1"
+                                        Style="{StaticResource UnifiedToggleSwitchStyle}"
+                                        AutomationProperties.Name="Breathing"
                                         OnContent="On"
                                         OffContent="Off"
-                                        VerticalAlignment="Center"
                                         Toggled="BacklightBreathingToggle_Toggled" />
                                 </Grid>
 

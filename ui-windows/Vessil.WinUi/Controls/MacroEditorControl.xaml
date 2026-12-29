@@ -196,13 +196,11 @@
                                     VerticalAlignment="Center">
                                     <ToggleSwitch
                                         x:Name="RecordDelaysToggle"
-                                        MinWidth="0"
+                                        Style="{StaticResource UnifiedToggleSwitchStyle}"
                                         Margin="0"
-                                        Padding="0"
                                         OnContent="Delays On"
                                         OffContent="Delays Off"
-                                        IsOn="False"
-                                        VerticalAlignment="Center" />
+                                        IsOn="False" />
                                 </Border>
 
                                 <Border
@@ -212,13 +210,11 @@
                                     ToolTipService.ToolTip="Append recorded steps to this macro, or replace its current steps.">
                                     <ToggleSwitch
                                         x:Name="RecordAppendToggle"
-                                        MinWidth="0"
+                                        Style="{StaticResource UnifiedToggleSwitchStyle}"
                                         Margin="0"
-                                        Padding="0"
                                         OnContent="Append"
                                         OffContent="Replace"
-                                        IsOn="True"
-                                        VerticalAlignment="Center" />
+                                        IsOn="True" />
                                 </Border>
 
                                 <TextBlock

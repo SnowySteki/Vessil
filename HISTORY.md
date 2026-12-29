@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Unified stepper (`NumberBox`) and toggle (`ToggleSwitch`) typography (`12px`), height (`32px`), stepper width (`160px`), and horizontal label-control row alignment across QMK Settings, Tap Dance, Combos, Key Overrides, Alt Repeat, Lighting, Macros, and Keymap.
 - 2026-12-29 — Replaced the `"Options"` text label above the option toggles on Key Overrides and Alt Repeat with a 1px theme-aware horizontal divider.
 - 2026-12-29 — Polished the Lighting tab by styling the `"Effects"` sidebar heading like a clear section header with a bottom divider and sizing the inline color spectrum to a true `184x184` square so its border fits snugly without empty side gaps.
 - 2026-12-29 — Redesigned the Lighting tab with a frameless live keyboard glow preview above a unified bottom card featuring a clickable Effects sidebar, Brightness/Speed percentage sliders, quick color presets, `#HEX` input, inline Hue/Saturation color spectrum, and a built-in Save Lighting button.

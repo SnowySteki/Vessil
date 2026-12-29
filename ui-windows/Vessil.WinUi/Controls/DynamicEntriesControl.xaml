@@ -105,7 +105,7 @@
                         Grid.Row="1"
                         VerticalScrollBarVisibility="Auto"
                         Padding="4,12,8,12">
-                        <StackPanel x:Name="EditorFieldsPanel" Spacing="14" />
+                        <StackPanel x:Name="EditorFieldsPanel" Spacing="12" />
                     </ScrollViewer>
 
                     <Border
