@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Fixed `LayoutOptionsCard` ("Split Bottom Right") to hug its content on a single horizontal row matching Figma, converted Lock/Unlock into a segmented control, and moved Theme and Backdrop selectors into a top-bar Settings gear popover.
 - 2026-12-29 — Removed card borders, backgrounds, and padding from the top toolbar, layer bar, and keyboard/matrix canvases; converted Read-Only/Editing, Layer selection, and Win/Mac labels into shared segmented controls.
 - 2026-12-29 — Renamed the Windows UI project folder, `.csproj`, and C#/XAML namespaces to `Vessil.WinUi`.
 - 2026-12-28 — Vessil 0.1.6 adjusted the backdrop and theme selectors to prevent clipping.

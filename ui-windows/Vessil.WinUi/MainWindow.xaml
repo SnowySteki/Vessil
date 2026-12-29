@@ -69,7 +69,7 @@
             </StackPanel>
         </Grid>
 
-        <!-- Top toolbar: single balanced row with Device, Backup, Safety/Lock, and Backdrop -->
+        <!-- Top toolbar: single balanced row with Device, Backup, Safety/Lock, and Settings -->
         <Grid Grid.Row="1" Margin="16,0,16,8" ColumnSpacing="6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="6*" MinWidth="152" MaxWidth="240" />
@@ -80,7 +80,6 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -214,15 +213,32 @@
             <Border
                 x:Name="LockActionTooltipWrapper"
                 Grid.Column="9"
-                Background="Transparent"
-                VerticalAlignment="Center">
-                <Button
-                    x:Name="LockActionButton"
-                    Content="Locked · Unlock"
-                    Height="32"
-                    Padding="10,0"
-                    VerticalAlignment="Center"
-                    Click="LockActionButton_Click" />
+                Style="{StaticResource SegmentedRailStyle}">
+                <Grid ColumnSpacing="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <RadioButton
+                        x:Name="LockedSegment"
+                        Grid.Column="0"
+                        Content="Locked"
+                        GroupName="KeyboardLockMode"
+                        Style="{StaticResource SegmentedItemStyle}"
+                        MinWidth="68"
+                        IsChecked="True"
+                        Checked="LockSegment_Checked"
+                        Click="ToolbarSegmentedItem_Click" />
+                    <RadioButton
+                        x:Name="UnlockedSegment"
+                        Grid.Column="1"
+                        Content="Unlocked"
+                        GroupName="KeyboardLockMode"
+                        Style="{StaticResource SegmentedItemStyle}"
+                        MinWidth="82"
+                        Checked="LockSegment_Checked"
+                        Click="ToolbarSegmentedItem_Click" />
+                </Grid>
             </Border>
 
             <Border
@@ -233,38 +249,121 @@
                 VerticalAlignment="Center"
                 Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-            <!-- Theme selector -->
-            <ComboBox
-                x:Name="ThemeComboBox"
+            <!-- Appearance settings popover (Theme & Backdrop) -->
+            <Border
                 Grid.Column="11"
-                Width="100"
-                Height="32"
+                Background="Transparent"
                 VerticalAlignment="Center"
-                SelectedIndex="0"
-                ToolTipService.ToolTip="App color theme (System, Light, or Dark)"
-                SelectionChanged="ThemeComboBox_SelectionChanged"
-                DropDownClosed="ToolbarComboBox_DropDownClosed">
-                <ComboBoxItem Content="System" />
-                <ComboBoxItem Content="Light" />
-                <ComboBoxItem Content="Dark" />
-            </ComboBox>
+                ToolTipService.ToolTip="Appearance settings (Theme &amp; Backdrop)">
+                <Button
+                    x:Name="SettingsButton"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Appearance settings">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    <Button.Flyout>
+                        <Flyout
+                            x:Name="SettingsFlyout"
+                            Placement="BottomEdgeAlignedRight"
+                            Opening="SettingsFlyout_Opening"
+                            Closed="SettingsFlyout_Closed">
+                            <StackPanel x:Name="SettingsFlyoutContent" Spacing="12" Width="268">
+                                <TextBlock
+                                    Text="Appearance"
+                                    FontSize="14"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
-            <!-- Backdrop selector -->
-            <ComboBox
-                x:Name="BackdropComboBox"
-                Grid.Column="12"
-                Width="108"
-                Height="32"
-                VerticalAlignment="Center"
-                SelectedIndex="0"
-                ToolTipService.ToolTip="Window backdrop material"
-                SelectionChanged="BackdropComboBox_SelectionChanged"
-                DropDownClosed="ToolbarComboBox_DropDownClosed">
-                <ComboBoxItem Content="Mica" />
-                <ComboBoxItem Content="Mica Alt" />
-                <ComboBoxItem Content="Acrylic" />
-                <ComboBoxItem Content="Solid" />
-            </ComboBox>
+                                <StackPanel Spacing="6">
+                                    <TextBlock
+                                        Text="Theme"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Border Style="{StaticResource SegmentedRailStyle}">
+                                        <Grid ColumnSpacing="2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <RadioButton
+                                                x:Name="ThemeSystemSegment"
+                                                Grid.Column="0"
+                                                Content="System"
+                                                GroupName="AppThemeMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                IsChecked="True"
+                                                Checked="ThemeSegment_Checked" />
+                                            <RadioButton
+                                                x:Name="ThemeLightSegment"
+                                                Grid.Column="1"
+                                                Content="Light"
+                                                GroupName="AppThemeMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                Checked="ThemeSegment_Checked" />
+                                            <RadioButton
+                                                x:Name="ThemeDarkSegment"
+                                                Grid.Column="2"
+                                                Content="Dark"
+                                                GroupName="AppThemeMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                Checked="ThemeSegment_Checked" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock
+                                        Text="Backdrop"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Border Style="{StaticResource SegmentedRailStyle}">
+                                        <Grid ColumnSpacing="2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="1.35*" />
+                                                <ColumnDefinition Width="1.15*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <RadioButton
+                                                x:Name="BackdropMicaSegment"
+                                                Grid.Column="0"
+                                                Content="Mica"
+                                                GroupName="AppBackdropMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                IsChecked="True"
+                                                Checked="BackdropSegment_Checked" />
+                                            <RadioButton
+                                                x:Name="BackdropMicaAltSegment"
+                                                Grid.Column="1"
+                                                Content="Mica Alt"
+                                                GroupName="AppBackdropMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                Checked="BackdropSegment_Checked" />
+                                            <RadioButton
+                                                x:Name="BackdropAcrylicSegment"
+                                                Grid.Column="2"
+                                                Content="Acrylic"
+                                                GroupName="AppBackdropMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                Checked="BackdropSegment_Checked" />
+                                            <RadioButton
+                                                x:Name="BackdropSolidSegment"
+                                                Grid.Column="3"
+                                                Content="Solid"
+                                                GroupName="AppBackdropMode"
+                                                Style="{StaticResource SegmentedItemStyle}"
+                                                Checked="BackdropSegment_Checked" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </Border>
         </Grid>
 
         <!-- Main navigation tabs (segmented bar) -->
@@ -391,14 +490,19 @@
                     <Border
                         x:Name="LayoutOptionsCard"
                         Grid.Column="1"
-                        Padding="12,6"
+                        Padding="12,4"
                         CornerRadius="8"
+                        HorizontalAlignment="Left"
                         VerticalAlignment="Center"
                         Visibility="Collapsed"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1">
-                        <StackPanel x:Name="LayoutOptionsPanel" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
+                        <ScrollViewer
+                            HorizontalScrollBarVisibility="Auto"
+                            VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="LayoutOptionsPanel" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
+                        </ScrollViewer>
                     </Border>
 
                     <TextBlock
@@ -678,7 +782,7 @@
                                 x:Name="MatrixUnlockButton"
                                 Content="Unlock Keyboard"
                                 Padding="12,6"
-                                Click="LockActionButton_Click" />
+                                Click="MatrixUnlockButton_Click" />
                         </Border>
                     </Grid>
                 </Border>

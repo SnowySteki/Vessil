@@ -15,35 +15,64 @@ namespace Vessil.WinUi;
 
 public sealed partial class MainWindow
 {
-    private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void ThemeSegment_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_initialized)
+        if (!_initialized || _suppressThemeChange || sender is not RadioButton rb || rb.IsChecked != true)
         {
             return;
         }
 
-        string themeKey = ThemeComboBox.SelectedIndex switch
-        {
-            1 => "light",
-            2 => "dark",
-            _ => "system"
-        };
+        string themeKey = rb == ThemeLightSegment
+            ? "light"
+            : (rb == ThemeDarkSegment ? "dark" : "system");
         ApplyTheme(themeKey, persist: true);
+    }
+
+    private void SetThemeUiState(string themeKey)
+    {
+        _suppressThemeChange = true;
+        ThemeSystemSegment.IsChecked = themeKey != "light" && themeKey != "dark";
+        ThemeLightSegment.IsChecked = themeKey == "light";
+        ThemeDarkSegment.IsChecked = themeKey == "dark";
+        _suppressThemeChange = false;
     }
 
     private void ApplyTheme(string themeKey, bool persist)
     {
         _settings.Theme = themeKey;
+        SetThemeUiState(themeKey);
         RootGrid.RequestedTheme = themeKey switch
         {
             "light" => ElementTheme.Light,
             "dark" => ElementTheme.Dark,
             _ => ElementTheme.Default
         };
+        SyncSettingsFlyoutTheme();
         SyncNativeWindowTheme();
         if (persist)
         {
             PersistCurrentSettings();
+        }
+    }
+
+    private void SettingsFlyout_Opening(object sender, object e)
+    {
+        SetThemeUiState(_settings.Theme);
+        SetBackdropUiState(_settings.Backdrop);
+        SyncSettingsFlyoutTheme();
+    }
+
+    private void SettingsFlyout_Closed(object sender, object e)
+    {
+        QueueFocusMatrixSinkIfActive();
+    }
+
+    private void SyncSettingsFlyoutTheme()
+    {
+        SettingsFlyoutContent.RequestedTheme = RootGrid.RequestedTheme;
+        if (SettingsFlyoutContent.Parent is FrameworkElement presenter)
+        {
+            presenter.RequestedTheme = RootGrid.RequestedTheme;
         }
     }
 
@@ -95,21 +124,29 @@ public sealed partial class MainWindow
         }
     }
 
-    private void BackdropComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void BackdropSegment_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_initialized)
+        if (!_initialized || _suppressBackdropChange || sender is not RadioButton rb || rb.IsChecked != true)
         {
             return;
         }
 
-        string backdropKey = BackdropComboBox.SelectedIndex switch
-        {
-            1 => "mica_alt",
-            2 => "acrylic",
-            3 => "solid",
-            _ => "mica"
-        };
+        string backdropKey = rb == BackdropMicaAltSegment
+            ? "mica_alt"
+            : (rb == BackdropAcrylicSegment
+                ? "acrylic"
+                : (rb == BackdropSolidSegment ? "solid" : "mica"));
         ApplyBackdrop(backdropKey, persist: true);
+    }
+
+    private void SetBackdropUiState(string backdropKey)
+    {
+        _suppressBackdropChange = true;
+        BackdropMicaAltSegment.IsChecked = backdropKey == "mica_alt";
+        BackdropAcrylicSegment.IsChecked = backdropKey == "acrylic";
+        BackdropSolidSegment.IsChecked = backdropKey == "solid";
+        BackdropMicaSegment.IsChecked = backdropKey != "mica_alt" && backdropKey != "acrylic" && backdropKey != "solid";
+        _suppressBackdropChange = false;
     }
 
     private void ApplyBackdrop(string backdropKey, bool persist)
@@ -140,21 +177,6 @@ public sealed partial class MainWindow
             PersistCurrentSettings();
         }
     }
-
-    private static int ThemeKeyToIndex(string key) => key switch
-    {
-        "light" => 1,
-        "dark" => 2,
-        _ => 0
-    };
-
-    private static int BackdropKeyToIndex(string key) => key switch
-    {
-        "mica_alt" => 1,
-        "acrylic" => 2,
-        "solid" => 3,
-        _ => 0
-    };
 
     private void PersistCurrentSettings(bool immediate = false)
     {

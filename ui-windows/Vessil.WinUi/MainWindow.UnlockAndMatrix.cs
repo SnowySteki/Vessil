@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Vessil.WinUi.Native;
 using WinRT.Interop;
@@ -9,15 +10,32 @@ namespace Vessil.WinUi;
 
 public sealed partial class MainWindow
 {
-    private async void LockActionButton_Click(object sender, RoutedEventArgs e)
+    private async void LockSegment_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_initialized || _suppressLockChange || sender is not RadioButton rb || rb.IsChecked != true)
+        {
+            return;
+        }
+
+        await RequestLockStateAsync(unlock: rb == UnlockedSegment);
+    }
+
+    private async void MatrixUnlockButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RequestLockStateAsync(unlock: true);
+    }
+
+    private async Task RequestLockStateAsync(bool unlock)
     {
         if (!_sessionId.HasValue || _currentSnapshot is null || _isLockBusy || _isUnlocking)
         {
+            UpdateLockBadge();
             return;
         }
         if (IsReadOnlyActive)
         {
             StatusText.Text = "Turn off Read-Only Safety to unlock or lock this keyboard.";
+            UpdateLockBadge();
             return;
         }
 
@@ -25,16 +43,20 @@ public sealed partial class MainWindow
 
         if (_currentSnapshot.IsSideloaded)
         {
-            LockActionButton.Content = "VIA · Unlocked";
-            MatrixLockedBanner.Visibility = Visibility.Collapsed;
-            MacroEditor.SetUnlocked(true);
+            UpdateLockBadge();
+            return;
+        }
+
+        if (unlock == _currentSnapshot.Unlocked)
+        {
+            UpdateLockBadge();
             return;
         }
 
         _isLockBusy = true;
         UpdateSafetyUi();
 
-        if (_currentSnapshot.Unlocked)
+        if (!unlock)
         {
             StopUnlockPolling(clearHighlights: true);
             StopMatrixPolling();

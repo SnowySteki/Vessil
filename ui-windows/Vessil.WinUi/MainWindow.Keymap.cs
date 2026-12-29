@@ -1,5 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Vessil.WinUi.Controls;
 using Vessil.WinUi.Native;
@@ -86,14 +87,30 @@ public sealed partial class MainWindow
 
             if (opt.Choices.Count <= 2)
             {
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(new TextBlock
+                {
+                    Text = opt.Name,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Style = ThemeStyles.Get("SecondaryTextStyle")
+                });
                 var toggle = new ToggleSwitch
                 {
-                    Header = opt.Name,
                     IsOn = currentValue == 1,
                     OnContent = opt.Choices.Count > 1 ? opt.Choices[1] : "On",
                     OffContent = opt.Choices.Count > 0 ? opt.Choices[0] : "Off",
-                    MinWidth = 120
+                    MinWidth = 0,
+                    Padding = new Thickness(0),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
+                AutomationProperties.SetName(toggle, opt.Name);
                 toggle.Toggled += async (_, _) =>
                 {
                     _selectedLayoutOptions[optIndex] = toggle.IsOn ? 1 : 0;
@@ -101,18 +118,30 @@ public sealed partial class MainWindow
                     MatrixCanvas.SetLayoutOptions(_selectedLayoutOptions);
                     await PersistLayoutOptionsIfEditableAsync();
                 };
-                LayoutOptionsPanel.Children.Add(toggle);
+                row.Children.Add(toggle);
+                LayoutOptionsPanel.Children.Add(row);
             }
             else
             {
-                var stack = new StackPanel { Spacing = 4 };
-                stack.Children.Add(new TextBlock
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(new TextBlock
                 {
                     Text = opt.Name,
-                    FontSize = 10,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
                     Style = ThemeStyles.Get("SecondaryTextStyle")
                 });
-                var combo = new ComboBox { MinWidth = 140 };
+                var combo = new ComboBox
+                {
+                    Height = 30,
+                    MinWidth = 120,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
                 foreach (string choice in opt.Choices)
                 {
                     combo.Items.Add(choice);
@@ -128,8 +157,8 @@ public sealed partial class MainWindow
                         await PersistLayoutOptionsIfEditableAsync();
                     }
                 };
-                stack.Children.Add(combo);
-                LayoutOptionsPanel.Children.Add(stack);
+                row.Children.Add(combo);
+                LayoutOptionsPanel.Children.Add(row);
             }
         }
     }

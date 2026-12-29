@@ -107,6 +107,9 @@ public sealed partial class MainWindow : Window
     private bool _suppressDeviceChange;
     private bool _suppressReadOnlyChange;
     private bool _suppressOsLabelsChange;
+    private bool _suppressLockChange;
+    private bool _suppressThemeChange;
+    private bool _suppressBackdropChange;
     private bool _initialized;
     private double _startupMs;
     private XamlRoot? _subscribedXamlRoot;
@@ -159,9 +162,9 @@ public sealed partial class MainWindow : Window
         PortableBadge.Visibility = AppStorage.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
 
         // Apply saved preferences before the window is first painted.
-        ThemeComboBox.SelectedIndex = ThemeKeyToIndex(_settings.Theme);
+        SetThemeUiState(_settings.Theme);
         ApplyTheme(_settings.Theme, persist: false);
-        BackdropComboBox.SelectedIndex = BackdropKeyToIndex(_settings.Backdrop);
+        SetBackdropUiState(_settings.Backdrop);
         ApplyBackdrop(_settings.Backdrop, persist: false);
         SetOsLabelsUiState(_settings.UseMacLabels);
         KeyboardCanvas.UseMacLabels = _settings.UseMacLabels;
@@ -394,6 +397,14 @@ public sealed partial class MainWindow : Window
         _suppressOsLabelsChange = false;
     }
 
+    private void SetLockUiState(bool unlocked)
+    {
+        _suppressLockChange = true;
+        UnlockedSegment.IsChecked = unlocked;
+        LockedSegment.IsChecked = !unlocked;
+        _suppressLockChange = false;
+    }
+
     private void UpdateSafetyUi()
     {
         bool readOnly = IsReadOnlyActive;
@@ -401,7 +412,8 @@ public sealed partial class MainWindow : Window
 
         bool isSideloaded = _currentSnapshot?.IsSideloaded == true;
         bool canLockOrUnlock = hasSession && !readOnly && !isSideloaded && !_isUnlocking && !_isLockBusy;
-        LockActionButton.IsEnabled = canLockOrUnlock;
+        LockedSegment.IsEnabled = canLockOrUnlock;
+        UnlockedSegment.IsEnabled = canLockOrUnlock;
         MatrixUnlockButton.IsEnabled = canLockOrUnlock;
         MacroEditor.SetUnlockBusy(_isUnlocking || _isLockBusy);
 
@@ -411,7 +423,11 @@ public sealed partial class MainWindow : Window
                 ? "VIA sideloaded keyboards do not have a Vial security lock."
                 : (readOnly
                     ? "Turn off Read-Only Safety to unlock or lock this keyboard."
-                    : (_currentSnapshot!.Unlocked ? "Re-lock the keyboard." : "Start the Vial security unlock sequence.")));
+                    : (_isUnlocking
+                        ? "Unlock in progress. Hold the highlighted keys or click Stop on the banner."
+                        : (_currentSnapshot!.Unlocked
+                            ? "Keyboard is unlocked. Click Locked to re-lock."
+                            : "Keyboard is locked. Click Unlocked to start the Vial unlock sequence."))));
         ToolTipService.SetToolTip(LockActionTooltipWrapper, lockTip);
         ToolTipService.SetToolTip(MatrixUnlockTooltipWrapper, lockTip);
 
@@ -442,7 +458,8 @@ public sealed partial class MainWindow : Window
     {
         if (_currentSnapshot is null)
         {
-            LockActionButton.Content = "—";
+            UnlockedSegment.Content = "Unlocked";
+            SetLockUiState(false);
             MatrixLockedBanner.Visibility = Visibility.Collapsed;
             MacroEditor.SetUnlocked(false);
             return;
@@ -450,25 +467,29 @@ public sealed partial class MainWindow : Window
 
         if (_currentSnapshot.IsSideloaded)
         {
-            LockActionButton.Content = "VIA · Unlocked";
+            UnlockedSegment.Content = "Unlocked";
+            SetLockUiState(true);
             MatrixLockedBanner.Visibility = Visibility.Collapsed;
             MacroEditor.SetUnlocked(true);
         }
         else if (_currentSnapshot.Unlocked)
         {
-            LockActionButton.Content = "Unlocked · Lock";
+            UnlockedSegment.Content = "Unlocked";
+            SetLockUiState(true);
             MatrixLockedBanner.Visibility = Visibility.Collapsed;
             MacroEditor.SetUnlocked(true);
         }
         else if (_isUnlocking || _currentSnapshot.UnlockInProgress)
         {
-            LockActionButton.Content = "Unlocking…";
+            UnlockedSegment.Content = "Unlocking…";
+            SetLockUiState(true);
             MatrixLockedBanner.Visibility = Visibility.Visible;
             MacroEditor.SetUnlocked(false);
         }
         else
         {
-            LockActionButton.Content = "Locked · Unlock";
+            UnlockedSegment.Content = "Unlocked";
+            SetLockUiState(false);
             MatrixLockedBanner.Visibility = Visibility.Visible;
             MacroEditor.SetUnlocked(false);
         }
@@ -883,7 +904,7 @@ public sealed partial class MainWindow : Window
 
     private void MacroEditor_UnlockRequested(object? sender, EventArgs e)
     {
-        LockActionButton_Click(this, new RoutedEventArgs());
+        _ = RequestLockStateAsync(unlock: true);
     }
 
     private void MacroEditor_MacrosSaved(object? sender, MacroSaveResultDto result)
