@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Stretched Lighting tab cards up to `720px` so the Effect dropdown and Brightness/Speed sliders are wide and easy to use, fixed empty Color swatch buttons (`HorizontalContentAlignment`/`VerticalContentAlignment="Stretch"`) on both VialRGB and RGBLight cards, and moved Read-Only banner spacing onto the collapsible banner.
 - 2026-12-29 — Aligned the Macro card top gap with other tabs (moved banner spacing onto the collapsible banner) and removed extra right space and extra toggle height from the Keymap Layer card (`LayerAndLayoutCard`).
 - 2026-12-29 — Locked the Keycode Palette Card height to the category sidebar so the sidebar never scrolls or leaves extra bottom space, giving all remaining vertical room to the keyboard canvas.
 - 2026-12-29 — Removed the divider left of the Settings button, merged Layer and layout options into one card, fixed the unlock countdown column width so the progress bar stays steady, redesigned Macros, Tap Dance, Combos, Key Overrides, Alt Repeat, and QMK Settings into single-card sidebar editors, and switched Matrix Tester pressed/tested keycaps from green to accent blue.
