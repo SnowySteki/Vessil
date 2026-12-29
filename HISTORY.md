@@ -1,8 +1,16 @@
-# Technical Decisions
+# Vessil history
+
+[Changelog](#changelog) · [Technical decisions](#technical-decisions)
+
+## Changelog
+
+- 2026-12-28 — Vessil 0.1.6 adjusted the backdrop and theme selectors to prevent clipping.
+
+## Technical decisions
 
 All big technical choices are recorded here in plain words with the date and reasoning.
 
-## 2026-12-27 — Architecture: Option A (Rust Core + Native UI per Platform)
+### 2026-12-27 — Architecture: Option A (Rust Core + Native UI per Platform)
 
 - **Decision:** Put all keyboard communication, protocol parsing, layout geometry, keycode decoding, and file handling inside a shared Rust core (`core/vial-core` + `core/vial-ffi`). Build a native C# **WinUI 3** UI for Windows (`ui-windows/`) first, and plan a native Swift **AppKit** UI for macOS (`ui-macos/`) later.
 - **Other options considered:**
@@ -11,7 +19,7 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Shared cross-platform UI (e.g., Tauri, Slint, Flutter):* Ships Windows + macOS from one UI codebase, but less native Windows 11 / macOS integration than WinUI 3 + AppKit.
 - **Why Option A:** Native Windows 11 feel (Mica/Acrylic), easy-to-debug C# XAML UI, fast and safe Rust hardware core, and full core reuse when building the macOS AppKit app later.
 
-## 2026-12-27 — Rust-to-UI Bridge: Minimal C ABI + UTF-8 JSON
+### 2026-12-27 — Rust-to-UI Bridge: Minimal C ABI + UTF-8 JSON
 
 - **Decision:** Export a small C interface (`vial_core.dll` / `libvial_core.dylib`) with `core/vial-ffi/include/vial_ffi.h`. Every function returns a heap-allocated UTF-8 JSON envelope (`{"ok":true,"data":...}` or `{"ok":false,"error":"..."}`), freed via `vial_free_string`.
 - **Other options considered:**
@@ -19,14 +27,14 @@ All big technical choices are recorded here in plain words with the date and rea
   - *`csbindgen`:* Fast for raw C structs, but manual memory layout work for complex nested objects and strings.
 - **Why C ABI + JSON:** Zero fragile codegen, identical calling pattern from both C# (WinUI 3) and Swift (AppKit), easy to inspect and test, and Vial payloads are tiny so JSON speed is effectively instant.
 
-## 2026-12-27 — LZMA Decompression: Pure Rust `lzma-rs` (XZ + LZMA Auto-Detect)
+### 2026-12-27 — LZMA Decompression: Pure Rust `lzma-rs` (XZ + LZMA Auto-Detect)
 
 - **Decision:** Use `lzma-rs` (`0.3`) and auto-detect `.xz` (`0xFD 37 7A 58 5A 00`) vs raw `.lzma` streams, with strict byte caps.
 - **Other options considered:**
   - *`xz2` (C `liblzma` bindings):* Requires compiling/linking a native C library on Windows.
 - **Why `lzma-rs`:** Pure Rust, compiles cleanly on Windows and macOS with zero extra native dependencies. Verified on a real Sofle (`FC32:0287`) keyboard.
 
-## 2026-12-27 — WinUI 3 Packaging: Unpackaged Self-Contained Windows App SDK & .NET 8
+### 2026-12-27 — WinUI 3 Packaging: Unpackaged Self-Contained Windows App SDK & .NET 8
 
 - **Decision:** Configure `ui-windows/VialNewUi.WinUi` as an unpackaged (`WindowsPackageType=None`), Windows App SDK self-contained (`WindowsAppSDKSelfContained=true`) `.NET 8` desktop app (`Microsoft.WindowsAppSDK 1.7.260224002`), with `PerMonitorV2` DPI awareness in `app.manifest`. For portable release packaging, `package-windows.ps1` runs `dotnet publish --self-contained true` so the .NET 8 runtime (`coreclr.dll`) is bundled alongside the Windows App Runtime.
 - **Other options considered:**
@@ -34,7 +42,7 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Framework-dependent .NET / Windows App Runtime:* Requires end users to install the separate .NET 8 Desktop Runtime and/or Windows App Runtime package first.
 - **Why unpackaged + self-contained:** Launches directly as a normal `.exe` alongside `vial_core.dll` with zero prerequisites on a clean Windows x64 PC, builds cleanly from the command line (`dotnet build`) without Visual Studio IDE, and keeps fast dev builds (`.\check.ps1` runs `--no-restore`).
 
-## 2026-12-27 — Session Handles in `vial-ffi`: Opaque `u64` IDs & Per-Session Locks
+### 2026-12-27 — Session Handles in `vial-ffi`: Opaque `u64` IDs & Per-Session Locks
 
 - **Decision:** Keep open keyboard sessions (both `MockVialKeyboard` and `RealHidTransport`) inside a registry map (`HashMap<u64, Arc<Mutex<Session>>>`) in `vial-ffi` and pass opaque `uint64_t` session IDs to C#/Swift. Each session has its own mutex (with poison recovery/removal), `.vil` disk I/O runs outside locks, and a `close_all_epoch` counter cancels any session opens racing with shutdown.
 - **Other options considered:**
@@ -43,22 +51,22 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Stateless open-per-call:* Too slow and disruptive for live key edits, unlock countdown polling, and 50 ms matrix testing.
 - **Why `u64` IDs + per-session locks:** Safe against dangling pointers, clean error JSON if a closed ID is called, never bricks the whole registry on a panic, easy single-call cleanup (`vial_close_all_sessions_json`) on window close, and identical across WinUI 3 and AppKit.
 
-## 2026-12-27 — Safe `.vil` Backups: Sibling Temp File + Atomic Replace
+### 2026-12-27 — Safe `.vil` Backups: Sibling Temp File + Atomic Replace
 
 - **Decision:** Save `.vil` files by writing pretty JSON to a sibling `.tmp` file, flushing with `sync_all()`, and atomically replacing the target (using Win32 `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` and retry on Windows sharing/access locks).
 - **Why:** Prevents corrupted or half-written backup files if the app crashes or Windows Defender / sync tools briefly hold a lock.
 
-## 2026-12-27 — Real Keyboard Safety: Rust-Enforced Read-Only Mode
+### 2026-12-27 — Real Keyboard Safety: Rust-Enforced Read-Only Mode
 
 - **Decision:** Enforce a `read_only` flag directly inside `core/vial-core` (`ensure_writable()`) and `vial-ffi`, synced to the toolbar **Read-Only Safety** toggle. Real USB keyboards default to **Read-Only ON** inside `vial-ffi` on open (blocking all writes, unlocks, locks, resets, and `.vil` restores even if a UI forgets to check), while the Virtual Test Keyboard defaults to **Off**.
 - **Why:** Protects real keyboards from accidental writes or UI bugs during daily inspection or testing while keeping virtual demos immediately interactive.
 
-## 2026-12-28 — Vial v5/v6 Keycodes & VIA v11/v12 Sideloading Rules
+### 2026-12-28 — Vial v5/v6 Keycodes & VIA v11/v12 Sideloading Rules
 
 - **Decision:** Support both Vial v5 and Vial v6 keycode tables and ranges inside `core/vial-core`, exposing `effective_keycode_protocol`, `effective_macro_protocol`, `macro_supports_delays`, and `macro_supports_ext_keycodes` on `KeyboardSnapshot`. Enforce VIA reply-command checking (`0x01..=0x12`), strict protocol gating for dynamic entries and QMK Settings, and Vial-only guards on sideloaded keyboards.
 - **Why:** Upstream Vial changed keycode encodings between v5 and v6 and VIA v11/v12 introduced distinct macro/protocol behaviors; deriving capabilities once in Rust keeps both WinUI 3 and future macOS AppKit accurate.
 
-## 2026-12-27 — Macros Engine & Safe In-Window Recording
+### 2026-12-27 — Macros Engine & Safe In-Window Recording
 
 - **Decision:** Put all macro binary encoding/decoding (Vial v1 and v2, including zero-avoiding delays and little-endian 16-bit extended keycodes), EEPROM byte measuring, `.vil` conversion, and recorded-keystroke optimization in `core/vial-core/src/macros.rs`. Capture recorded keystrokes strictly inside the active app window using WinUI 3 `PreviewKeyDown`/`PreviewKeyUp` events (no global OS keyboard hooks).
 - **Other options considered:**
@@ -66,12 +74,12 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Encoding macros in C#:* Would duplicate firmware bytecode rules when building the future macOS AppKit UI.
 - **Why:** Keeps firmware byte logic shared and unit-tested in Rust while avoiding invasive OS-wide keyloggers.
 
-## 2026-12-27 — Bundled QMK Settings Schema & VIA JSON Sideloading
+### 2026-12-27 — Bundled QMK Settings Schema & VIA JSON Sideloading
 
 - **Decision:** Bundle the upstream 7-tab `qmk_settings.json` metadata directly inside `core/vial-core/src/qmk_settings.rs` so both WinUI 3 and future macOS AppKit receive the exact same settings schema via `vial-ffi`. Support VIA JSON sideloading via `inspect_keyboard_with_sideload` with a 4 MiB file cap and safe offline mock testing (`MockVialKeyboard::for_sideload_definition`).
 - **Why:** Keeps one single source of truth in Rust with zero extra resource files to copy or lose in portable builds.
 
-## 2026-12-27 — Desktop Polish: Theme Sync, Atomic Settings, Portable Mode & Release Packaging
+### 2026-12-27 — Desktop Polish: Theme Sync, Atomic Settings, Portable Mode & Release Packaging
 
 - **Decision:** Replace one-shot C# brush lookups with reusable `{ThemeResource}` XAML `Style` definitions (`App.xaml` + `ThemeStyles.cs`), sync native title bar/DWM dark mode (`AppWindowTitleBar.PreferredTheme` + `DwmSetWindowAttribute`), store user preferences in versioned atomic `settings.json` (`version: 1`, sibling temp file + `MoveFileExW` retry, never overwriting on read error), support portable mode via `portable.txt`, cap `error.log` at 256 KiB, and release HID sessions on both normal exit and crash handlers. Package Windows x64 Release builds with `smoke-test-release.ps1` and `package-windows.ps1` (`SHA256SUMS.txt` + optional `signtool.exe` signing hook).
 - **Other options considered:**
@@ -79,18 +87,18 @@ All big technical choices are recorded here in plain words with the date and rea
   - *Storing settings in browser/registry:* Violates portable-mode goals and adds platform-specific registry cleanup.
 - **Why:** Keeps Light/Dark switching instant and flicker-free, preserves user settings safely against Windows file locks or crashes, supports USB-stick portable installs with the same binary, and gives a repeatable release verification pipeline.
 
-## 2026-12-27 — App Name: Vessil
+### 2026-12-27 — App Name: Vessil
 
 - **Decision:** Use **Vessil** as the app name (subtitle: *for Vial & VIA keyboards*).
 - **Why:** Distinct from the upstream `vial-kb` project and official Vial branding, no keyboard app uses this exact spelling, and it nods to a glass vessel matching the app's translucent UI.
 - **Status:** Window title, title bar, `%LOCALAPPDATA%\Vessil`, `Vessil.exe`, virtual keyboard label, and portable release package are branded as **Vessil** (internal source folder names stay `ui-windows/VialNewUi.WinUi` for stability).
 
-## 2026-12-27 — License, Placeholder Logo & Portable-Only Release
+### 2026-12-27 — License, Placeholder Logo & Portable-Only Release
 
 - **Decision:** License the project under **GNU GPL v3.0 (`GPL-3.0-or-later`)** (`LICENSE` + Cargo workspace metadata), use the user's placeholder logo at `assets/Vessil.png` (and generated multi-size `ui-windows/VialNewUi.WinUi/Assets/Vessil.ico`), and ship `v0.1.0` on GitHub as a **Windows x64 portable ZIP only** (`Vessil-v0.1.0-win-x64-portable.zip` with `portable.txt` enabled).
 - **Why:** `GPL-3.0-or-later` is cleanly compatible with upstream `vial-kb/vial-gui` (`GPL-2.0-or-later`). The placeholder logo avoids reusing Vial's official branding. Portable ZIP requires no installer and keeps settings/logs in `.\data\`. Windows code signing is deferred to a later release.
 
-## Open Decisions
+### Open Decisions
 
 - **Final app icon & Figma design tokens:** `open` — Placeholder icon (`assets/Vessil.png`) is in use for `v0.1.0`; replace with final Figma artwork and align UI tokens when ready.
 - **Windows code signing:** `open` — `v0.1.0` ships unsigned with a SmartScreen note; `package-windows.ps1` already supports `-SignCertThumbprint` (`signtool.exe`, SHA-256 timestamped) once a certificate is configured.

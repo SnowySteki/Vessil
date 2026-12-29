@@ -26,3 +26,8 @@ dist/
 AGENTS.md
 TODO.md
 CONVERSATIONS.md
+
+# Private workspace files and local settings
+STATUS.md
+HANDOFF.md
+!.env.example

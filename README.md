@@ -112,7 +112,7 @@ cargo run -p vial-cli -- list
 cargo run -p vial-cli -- inspect --device 0
 ```
 
-See [DECISIONS.md](DECISIONS.md) for architecture notes and technical choices.
+See [HISTORY.md](HISTORY.md) for architecture notes and technical choices.
 
 ### Project Layout
 
