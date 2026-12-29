@@ -198,14 +198,14 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vial-cli"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "vial-core",
 ]
 
 [[package]]
 name = "vial-core"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "hidapi",
  "lzma-rs",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "vial-ffi"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

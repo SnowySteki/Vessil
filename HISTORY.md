@@ -4,6 +4,8 @@
 
 ## Changelog
 
+- 2026-12-29 — Released Vessil v0.2.0 (Windows Portable) with frameless canvases, segmented controls, top-bar Settings popover, redesigned Lighting tab with live glow preview and inline color picker, unified sidebar editors/steppers/toggles across all tabs, locked Keycode Palette sizing, and the `Vessil.WinUi` project rename.
+
 - 2026-12-29 — Made `UnifiedToggleSwitchStyle` inherit `DefaultToggleSwitchStyle` so `MinWidth="0"` overrides WinUI 3's `154px` default toggle width and removes extra right blank space on the Keymap Layer/Layout card (and Macros record toggles), backed by a width assertion in the automated Release smoke test.
 - 2026-12-29 — Upgraded sidebar headers on Macros, Tap Dance, Combos, Key Overrides, Alt Repeat, and QMK Settings to match Lighting's clearer `14px` SemiBold header with bottom divider, widened the QMK Settings sidebar to `208px` to match sibling tabs, and left-aligned QMK Settings steppers and toggles beside their labels.
 - 2026-12-29 — Unified stepper (`NumberBox`) and toggle (`ToggleSwitch`) typography (`12px`), height (`32px`), stepper width (`160px`), and horizontal label-control row alignment across QMK Settings, Tap Dance, Combos, Key Overrides, Alt Repeat, Lighting, Macros, and Keymap.

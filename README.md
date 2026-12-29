@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>v0.1.6</strong> &nbsp;·&nbsp;
+  <strong>v0.2.0</strong> &nbsp;·&nbsp;
   <strong>GPL-3.0</strong> &nbsp;·&nbsp;
   <strong>Windows x64 (Portable)</strong>
 </p>
@@ -40,9 +40,9 @@ This is a personal vibe-coding project built with AI assistance (**Google Antigr
 
 ## Download & Install (Windows Portable)
 
-`v0.1.6` is released as a **standalone portable ZIP only** — no installer or separate .NET / Windows App Runtime install required.
+`v0.2.0` is released as a **standalone portable ZIP only** — no installer or separate .NET / Windows App Runtime install required.
 
-1. Download **`Vessil-v0.1.6-win-x64-portable.zip`** and **`SHA256SUMS.txt`** from the [Releases page](https://github.com/SnowySteki/Vessil/releases/latest).
+1. Download **`Vessil-v0.2.0-win-x64-portable.zip`** and **`SHA256SUMS.txt`** from the [Releases page](https://github.com/SnowySteki/Vessil/releases/latest).
 2. Extract the ZIP to any folder you like (for example, a Tools folder or USB drive).
 3. Run **`Vessil.exe`**.
 
@@ -50,12 +50,12 @@ Because `portable.txt` is included beside `Vessil.exe`, your `settings.json` and
 
 ### Windows SmartScreen & Code Signing
 
-`v0.1.6` is **unsigned** (Windows code signing is planned for a later release). Windows SmartScreen may show a warning on first launch — click **More info → Run anyway** after verifying the SHA-256 checksum below.
+`v0.2.0` is **unsigned** (Windows code signing is planned for a later release). Windows SmartScreen may show a warning on first launch — click **More info → Run anyway** after verifying the SHA-256 checksum below.
 
 ### Verify SHA-256 Checksum (PowerShell)
 
 ```powershell
-Get-FileHash .\Vessil-v0.1.6-win-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\Vessil-v0.2.0-win-x64-portable.zip -Algorithm SHA256
 ```
 
 Compare the printed hash with the matching line in `SHA256SUMS.txt`.
@@ -64,7 +64,7 @@ Compare the printed hash with the matching line in `SHA256SUMS.txt`.
 
 | Platform | Component | Status |
 | :--- | :--- | :--- |
-| Windows (x64) | Rust core + WinUI 3 desktop app | **Available now** (`v0.1.6` portable ZIP) |
+| Windows (x64) | Rust core + WinUI 3 desktop app | **Available now** (`v0.2.0` portable ZIP) |
 | macOS | Native Swift AppKit app | Planned next (reuses the same Rust core) |
 | Linux | — | Not planned yet |
 

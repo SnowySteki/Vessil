@@ -1,7 +1,7 @@
 # Packages a truly standalone (self-contained .NET 8 + Windows App SDK) Windows x64 Release
 # into dist\ with SHA-256 checksums and optional Authenticode signing.
 param(
-    [string]$Version = "0.1.6",
+    [string]$Version = "0.2.0",
     [switch]$SkipSmokeTest,
     [switch]$NoRestore,
     [string]$SignCertThumbprint = "",
