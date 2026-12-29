@@ -1,9 +1,5 @@
-using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Media;
 using Vessil.WinUi.Native;
 
 namespace Vessil.WinUi.Controls;
@@ -20,7 +16,7 @@ public sealed partial class QmkSettingsControl : UserControl
     private List<QmkSettingsTabDto> _visibleTabs = [];
     private Dictionary<ushort, uint> _savedValues = [];
     private Dictionary<ushort, uint> _draftValues = [];
-    private readonly List<TextBlock> _categoryLabels = [];
+    private readonly List<RadioButton> _categoryButtons = [];
     private int _selectedTabIndex;
     private bool _isReadOnly;
     private bool _isBusy;
@@ -79,8 +75,9 @@ public sealed partial class QmkSettingsControl : UserControl
         _savedValues.Clear();
         _draftValues.Clear();
         CategoryListPanel.Children.Clear();
+        _categoryButtons.Clear();
         FieldsPanel.Children.Clear();
-        EditorGrid.Visibility = Visibility.Collapsed;
+        EditorCard.Visibility = Visibility.Collapsed;
         UnsupportedCard.Visibility = Visibility.Visible;
         UpdateButtonStates();
     }
@@ -110,7 +107,7 @@ public sealed partial class QmkSettingsControl : UserControl
 
         bool supported = _visibleTabs.Count > 0;
         UnsupportedCard.Visibility = supported ? Visibility.Collapsed : Visibility.Visible;
-        EditorGrid.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+        EditorCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
         if (!supported)
         {
             UnsupportedText.Text = snapshot.IsSideloaded
@@ -129,29 +126,19 @@ public sealed partial class QmkSettingsControl : UserControl
     private void RebuildCategoryList()
     {
         CategoryListPanel.Children.Clear();
-        _categoryLabels.Clear();
+        _categoryButtons.Clear();
         for (int i = 0; i < _visibleTabs.Count; i++)
         {
             int idx = i;
             QmkSettingsTabDto tab = _visibleTabs[i];
             bool tabDirty = tab.Fields.Any(f => _draftValues.GetValueOrDefault(f.Qsid) != _savedValues.GetValueOrDefault(f.Qsid));
 
-            var label = new TextBlock
+            var btn = new RadioButton
             {
-                Text = tabDirty ? $"{tab.Name} *" : tab.Name,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold
-            };
-            _categoryLabels.Add(label);
-
-            var btn = new ToggleButton
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 8, 12, 8),
-                CornerRadius = new CornerRadius(6),
-                IsChecked = i == _selectedTabIndex,
-                Content = label
+                Content = tabDirty ? $"{tab.Name} *" : tab.Name,
+                GroupName = "QmkSettingsCategories",
+                Style = ThemeStyles.Get("CategoryTabStyle"),
+                IsChecked = i == _selectedTabIndex
             };
             btn.Click += (_, _) =>
             {
@@ -159,31 +146,29 @@ public sealed partial class QmkSettingsControl : UserControl
                 UpdateCategorySelections();
                 RebuildFields();
             };
+            _categoryButtons.Add(btn);
             CategoryListPanel.Children.Add(btn);
         }
     }
 
     private void UpdateCategorySelections()
     {
-        for (int i = 0; i < CategoryListPanel.Children.Count; i++)
+        for (int i = 0; i < _categoryButtons.Count; i++)
         {
-            if (CategoryListPanel.Children[i] is ToggleButton tb)
-            {
-                tb.IsChecked = i == _selectedTabIndex;
-            }
+            _categoryButtons[i].IsChecked = i == _selectedTabIndex;
         }
     }
 
     private void UpdateCategoryDirtyMarkers()
     {
-        for (int i = 0; i < _visibleTabs.Count && i < _categoryLabels.Count; i++)
+        for (int i = 0; i < _visibleTabs.Count && i < _categoryButtons.Count; i++)
         {
             QmkSettingsTabDto tab = _visibleTabs[i];
             bool tabDirty = tab.Fields.Any(f => _draftValues.GetValueOrDefault(f.Qsid) != _savedValues.GetValueOrDefault(f.Qsid));
             string desired = tabDirty ? $"{tab.Name} *" : tab.Name;
-            if (_categoryLabels[i].Text != desired)
+            if (_categoryButtons[i].Content as string != desired)
             {
-                _categoryLabels[i].Text = desired;
+                _categoryButtons[i].Content = desired;
             }
         }
     }

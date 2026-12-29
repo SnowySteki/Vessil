@@ -75,11 +75,13 @@ public sealed partial class MainWindow
         LayoutOptionsPanel.Children.Clear();
         if (snapshot.LayoutOptions.Count == 0)
         {
-            LayoutOptionsCard.Visibility = Visibility.Collapsed;
+            LayoutOptionsDivider.Visibility = Visibility.Collapsed;
+            LayoutOptionsScrollViewer.Visibility = Visibility.Collapsed;
             return;
         }
 
-        LayoutOptionsCard.Visibility = Visibility.Visible;
+        LayoutOptionsDivider.Visibility = Visibility.Visible;
+        LayoutOptionsScrollViewer.Visibility = Visibility.Visible;
         foreach (LayoutOptionDto opt in snapshot.LayoutOptions)
         {
             int optIndex = opt.Index;

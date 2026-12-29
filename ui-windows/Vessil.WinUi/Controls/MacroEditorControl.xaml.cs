@@ -1,8 +1,6 @@
 using System.Diagnostics;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Vessil.WinUi.Native;
 using Windows.System;
@@ -22,6 +20,7 @@ public sealed partial class MacroEditorControl : UserControl
     private List<List<MacroActionDto>> _savedMacros = [];
     private List<List<MacroActionDto>> _draftMacros = [];
     private List<int> _perMacroBytes = [];
+    private readonly List<TextBlock> _slotTitleBlocks = [];
     private int _usedBytes;
     private int _totalBytes;
     private bool _fitsInMemory = true;
@@ -89,7 +88,7 @@ public sealed partial class MacroEditorControl : UserControl
 
         bool supported = snapshot.MacroCount > 0 && snapshot.MacroMemory > 0;
         UnsupportedCard.Visibility = supported ? Visibility.Collapsed : Visibility.Visible;
-        EditorGrid.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+        EditorCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
 
         if (!supported)
         {
@@ -119,10 +118,11 @@ public sealed partial class MacroEditorControl : UserControl
         _isDirty = false;
 
         SlotListPanel.Children.Clear();
+        _slotTitleBlocks.Clear();
         StepsListPanel.Children.Clear();
         LockedBanner.Visibility = Visibility.Collapsed;
         UnsupportedCard.Visibility = Visibility.Visible;
-        EditorGrid.Visibility = Visibility.Collapsed;
+        EditorCard.Visibility = Visibility.Collapsed;
         UnsupportedText.Text = "Connect or select a keyboard to edit macros.";
         UpdateActionStates();
     }
@@ -299,32 +299,41 @@ public sealed partial class MacroEditorControl : UserControl
     private void RebuildSlotList()
     {
         SlotListPanel.Children.Clear();
+        _slotTitleBlocks.Clear();
         for (int i = 0; i < _draftMacros.Count; i++)
         {
             int slotIndex = i;
             bool slotDirty = i < _savedMacros.Count && !AreSlotActionsEqual(_savedMacros[i], _draftMacros[i]);
             int stepCount = _draftMacros[i].Count;
 
-            var content = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Left };
-            content.Children.Add(new TextBlock
+            var content = new Grid { ColumnSpacing = 8 };
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleBlock = new TextBlock
             {
                 Text = slotDirty ? $"M{i} *" : $"M{i}",
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold
-            });
-            content.Children.Add(new TextBlock
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _slotTitleBlocks.Add(titleBlock);
+            Grid.SetColumn(titleBlock, 0);
+            content.Children.Add(titleBlock);
+
+            var countBlock = new TextBlock
             {
                 Text = stepCount == 1 ? "1 step" : $"{stepCount} steps",
                 FontSize = 10,
+                VerticalAlignment = VerticalAlignment.Center,
                 Style = ThemeStyles.Get("SecondaryTextStyle")
-            });
+            };
+            Grid.SetColumn(countBlock, 1);
+            content.Children.Add(countBlock);
 
-            var btn = new ToggleButton
+            var btn = new RadioButton
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 8, 12, 8),
-                CornerRadius = new CornerRadius(6),
+                GroupName = "MacroSlots",
+                Style = ThemeStyles.Get("SidebarNavItemStyle"),
                 IsChecked = i == _selectedSlot,
                 IsEnabled = !_isRecording,
                 Content = content
@@ -899,15 +908,11 @@ public sealed partial class MacroEditorControl : UserControl
         {
             RebuildSlotList();
         }
-        else if (_selectedSlot >= 0 && _selectedSlot < SlotListPanel.Children.Count
-            && SlotListPanel.Children[_selectedSlot] is ToggleButton tb
-            && tb.Content is StackPanel sp
-            && sp.Children.Count >= 1
-            && sp.Children[0] is TextBlock titleBlock)
+        else if (_selectedSlot >= 0 && _selectedSlot < _slotTitleBlocks.Count)
         {
             bool slotDirty = _selectedSlot < _savedMacros.Count
                 && !AreSlotActionsEqual(_savedMacros[_selectedSlot], _draftMacros[_selectedSlot]);
-            titleBlock.Text = slotDirty ? $"M{_selectedSlot} *" : $"M{_selectedSlot}";
+            _slotTitleBlocks[_selectedSlot].Text = slotDirty ? $"M{_selectedSlot} *" : $"M{_selectedSlot}";
         }
         UpdateActionStates();
     }

@@ -15,6 +15,8 @@
                     <SolidColorBrush x:Key="TabActiveBorderBrush" Color="#28FFFFFF" />
                     <SolidColorBrush x:Key="TabHoverBackgroundBrush" Color="#12FFFFFF" />
                     <SolidColorBrush x:Key="CategoryTabActiveBackgroundBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="MatrixTestedBackgroundBrush" Color="{ThemeResource SystemAccentColorDark2}" />
+                    <SolidColorBrush x:Key="MatrixTestedBorderBrush" Color="{ThemeResource SystemAccentColor}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="TabRailBackgroundBrush" Color="#12000000" />
@@ -22,6 +24,8 @@
                     <SolidColorBrush x:Key="TabActiveBorderBrush" Color="#18000000" />
                     <SolidColorBrush x:Key="TabHoverBackgroundBrush" Color="#0C000000" />
                     <SolidColorBrush x:Key="CategoryTabActiveBackgroundBrush" Color="#0E000000" />
+                    <SolidColorBrush x:Key="MatrixTestedBackgroundBrush" Color="{ThemeResource SystemAccentColorLight2}" Opacity="0.35" />
+                    <SolidColorBrush x:Key="MatrixTestedBorderBrush" Color="{ThemeResource SystemAccentColorDark1}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -213,6 +217,90 @@
                 </Setter>
             </Style>
 
+            <!-- Single-ContentPresenter sidebar item style for multi-element RadioButton content (slots/entries) -->
+            <Style x:Key="SidebarNavItemStyle" TargetType="RadioButton">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="12,6,10,6" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid x:Name="RootGrid" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="HoverPill.Background" Value="{ThemeResource TabHoverBackgroundBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="HoverPill.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="CheckStates">
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="SelectedBackdrop.Opacity" Value="1" />
+                                                <Setter Target="ActiveIndicator.Opacity" Value="1" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <Setter Target="ContentPresenter.FontWeight" Value="SemiBold" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Unchecked" />
+                                        <VisualState x:Name="Indeterminate" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border
+                                    x:Name="HoverPill"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="Transparent" />
+                                <Border
+                                    x:Name="SelectedBackdrop"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="{ThemeResource CategoryTabActiveBackgroundBrush}"
+                                    Opacity="0" />
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    FontWeight="{TemplateBinding FontWeight}" />
+                                <Border
+                                    x:Name="ActiveIndicator"
+                                    Width="2"
+                                    Height="16"
+                                    CornerRadius="2"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    Margin="2,0,0,0"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    Opacity="0" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style x:Key="SegmentedRailStyle" TargetType="Border">
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Padding" Value="2" />
@@ -359,8 +447,8 @@
                 <Setter Property="BorderThickness" Value="2" />
             </Style>
             <Style x:Key="KeycapTestedBorderStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource SystemFillColorSuccessBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource SystemFillColorSuccessBrush}" />
+                <Setter Property="Background" Value="{ThemeResource MatrixTestedBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource MatrixTestedBorderBrush}" />
                 <Setter Property="BorderThickness" Value="2" />
             </Style>
             <Style x:Key="KeycapSecondaryCapBorderStyle" TargetType="Border">

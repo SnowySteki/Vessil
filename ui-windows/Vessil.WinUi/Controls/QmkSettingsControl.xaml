@@ -30,107 +30,115 @@
             </StackPanel>
         </Border>
 
-        <!-- Main settings view -->
-        <Grid x:Name="EditorGrid" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="200" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- Main unified sidebar settings card -->
+        <Border
+            x:Name="EditorCard"
+            Padding="12,10"
+            CornerRadius="8"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="188" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
 
-            <!-- Left category list -->
-            <Border
-                Grid.Column="0"
-                Padding="8"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
-                <Grid RowSpacing="8">
+                <!-- Left sidebar category list -->
+                <Border
+                    Grid.Column="0"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,1,0"
+                    Padding="0,0,10,0">
+                    <Grid RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock
+                            Grid.Row="0"
+                            Text="Categories"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Margin="12,2,8,4"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <ScrollViewer
+                            Grid.Row="1"
+                            VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="CategoryListPanel" Spacing="2" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Right pane: title, fields, and footer -->
+                <Grid Grid.Column="1">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock
+
+                    <Border
                         Grid.Row="0"
-                        Text="Categories"
-                        FontSize="12"
-                        FontWeight="SemiBold"
-                        Margin="8,4,8,0"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="CategoryListPanel" Spacing="4" />
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="4,2,4,10">
+                        <TextBlock
+                            x:Name="CategoryTitle"
+                            Text="Settings"
+                            FontSize="16"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </Border>
+
+                    <ScrollViewer
+                        Grid.Row="1"
+                        VerticalScrollBarVisibility="Auto"
+                        Padding="4,12,8,12">
+                        <StackPanel x:Name="FieldsPanel" Spacing="12" />
                     </ScrollViewer>
-                </Grid>
-            </Border>
 
-            <!-- Right fields + footer -->
-            <Grid Grid.Column="1" RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+                    <Border
+                        Grid.Row="2"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="4,10,4,2">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                <Border
-                    Grid.Row="0"
-                    Padding="20"
-                    CornerRadius="8"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Spacing="12">
-                            <TextBlock
-                                x:Name="CategoryTitle"
-                                Text="Settings"
-                                FontSize="16"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                            <StackPanel x:Name="FieldsPanel" Spacing="12" />
-                        </StackPanel>
-                    </ScrollViewer>
-                </Border>
+                            <Border x:Name="ResetTooltipWrapper" Grid.Column="0" Background="Transparent">
+                                <Button
+                                    x:Name="ResetButton"
+                                    Content="Reset to Defaults"
+                                    Padding="12,6"
+                                    Click="ResetButton_Click" />
+                            </Border>
 
-                <Border
-                    Grid.Row="1"
-                    Padding="12,10"
-                    CornerRadius="8"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <Border x:Name="ResetTooltipWrapper" Grid.Column="0" Background="Transparent">
                             <Button
-                                x:Name="ResetButton"
-                                Content="Reset to Defaults"
+                                x:Name="RevertButton"
+                                Grid.Column="2"
+                                Content="Revert"
                                 Padding="12,6"
-                                Click="ResetButton_Click" />
-                        </Border>
+                                Click="RevertButton_Click" />
 
-                        <Button
-                            x:Name="RevertButton"
-                            Grid.Column="2"
-                            Content="Revert"
-                            Padding="12,6"
-                            Click="RevertButton_Click" />
-
-                        <Border x:Name="SaveTooltipWrapper" Grid.Column="3" Background="Transparent">
-                            <Button
-                                x:Name="SaveButton"
-                                Content="Save Settings"
-                                Style="{ThemeResource AccentButtonStyle}"
-                                Padding="16,6"
-                                Click="SaveButton_Click" />
-                        </Border>
-                    </Grid>
-                </Border>
+                            <Border x:Name="SaveTooltipWrapper" Grid.Column="3" Background="Transparent">
+                                <Button
+                                    x:Name="SaveButton"
+                                    Content="Save Settings"
+                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Padding="16,6"
+                                    Click="SaveButton_Click" />
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
             </Grid>
-        </Grid>
+        </Border>
     </Grid>
 </UserControl>

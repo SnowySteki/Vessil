@@ -31,122 +31,122 @@
             </StackPanel>
         </Border>
 
-        <!-- Main two-column editor -->
-        <Grid x:Name="EditorGrid" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="220" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- Main unified sidebar editor card -->
+        <Border
+            x:Name="EditorCard"
+            Padding="12,10"
+            CornerRadius="8"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="208" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
 
-            <!-- Left slot list -->
-            <Border
-                Grid.Column="0"
-                Padding="8"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
-                <Grid RowSpacing="8">
+                <!-- Left sidebar slot list -->
+                <Border
+                    Grid.Column="0"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,1,0"
+                    Padding="0,0,10,0">
+                    <Grid RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock
+                            x:Name="SlotListHeader"
+                            Grid.Row="0"
+                            Text="Slots"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Margin="12,2,8,4"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <ScrollViewer
+                            Grid.Row="1"
+                            VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="SlotListPanel" Spacing="2" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Right pane: header, fields, and footer -->
+                <Grid Grid.Column="1">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock
-                        x:Name="SlotListHeader"
+
+                    <Border
                         Grid.Row="0"
-                        Text="Slots"
-                        FontSize="12"
-                        FontWeight="SemiBold"
-                        Margin="8,4,8,0"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="SlotListPanel" Spacing="4" />
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="4,2,4,10">
+                        <StackPanel Spacing="2">
+                            <TextBlock
+                                x:Name="EditorTitle"
+                                Text="Entry 0"
+                                FontSize="16"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <TextBlock
+                                x:Name="EditorSubtitle"
+                                Text=""
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <ScrollViewer
+                        Grid.Row="1"
+                        VerticalScrollBarVisibility="Auto"
+                        Padding="4,12,8,12">
+                        <StackPanel x:Name="EditorFieldsPanel" Spacing="14" />
                     </ScrollViewer>
-                </Grid>
-            </Border>
 
-            <!-- Right slot editor -->
-            <Grid Grid.Column="1" RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <Border
-                    Grid.Row="0"
-                    Padding="16,12"
-                    CornerRadius="8"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <StackPanel Spacing="2">
-                        <TextBlock
-                            x:Name="EditorTitle"
-                            Text="Entry 0"
-                            FontSize="16"
-                            FontWeight="SemiBold"
-                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="EditorSubtitle"
-                            Text=""
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    </StackPanel>
-                </Border>
-
-                <Border
-                    Grid.Row="1"
-                    Padding="20"
-                    CornerRadius="8"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="EditorFieldsPanel" Spacing="16" />
-                    </ScrollViewer>
-                </Border>
-
-                <Border
-                    Grid.Row="2"
-                    Padding="12,10"
-                    CornerRadius="8"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock
-                            x:Name="FooterHintText"
-                            Grid.Column="0"
-                            Text=""
-                            FontSize="10"
-                            VerticalAlignment="Center"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <Button
-                            x:Name="RevertButton"
-                            Grid.Column="1"
-                            Content="Revert Slot"
-                            Padding="12,6"
-                            Click="RevertButton_Click" />
-                        <Border
-                            x:Name="SaveTooltipWrapper"
-                            Grid.Column="2"
-                            Background="Transparent">
+                    <Border
+                        Grid.Row="2"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="4,10,4,2">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="FooterHintText"
+                                Grid.Column="0"
+                                Text=""
+                                FontSize="10"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button
-                                x:Name="SaveButton"
-                                Content="Save Slot"
-                                Style="{ThemeResource AccentButtonStyle}"
-                                Padding="16,6"
-                                Click="SaveButton_Click" />
-                        </Border>
-                    </Grid>
-                </Border>
+                                x:Name="RevertButton"
+                                Grid.Column="1"
+                                Content="Revert Slot"
+                                Padding="12,6"
+                                Click="RevertButton_Click" />
+                            <Border
+                                x:Name="SaveTooltipWrapper"
+                                Grid.Column="2"
+                                Background="Transparent">
+                                <Button
+                                    x:Name="SaveButton"
+                                    Content="Save Slot"
+                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Padding="16,6"
+                                    Click="SaveButton_Click" />
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
             </Grid>
-        </Grid>
+        </Border>
     </Grid>
 </UserControl>

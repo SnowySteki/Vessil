@@ -130,7 +130,7 @@ public sealed partial class DynamicEntriesControl : UserControl
         _snapshot = null;
         SlotListPanel.Children.Clear();
         EditorFieldsPanel.Children.Clear();
-        EditorGrid.Visibility = Visibility.Collapsed;
+        EditorCard.Visibility = Visibility.Collapsed;
         UnsupportedCard.Visibility = Visibility.Visible;
         UnsupportedTitle.Text = "Not Connected";
         UnsupportedText.Text = "Connect or select a keyboard first.";
@@ -157,7 +157,7 @@ public sealed partial class DynamicEntriesControl : UserControl
         int count = SlotCount;
         bool supported = count > 0;
         UnsupportedCard.Visibility = supported ? Visibility.Collapsed : Visibility.Visible;
-        EditorGrid.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+        EditorCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
 
         string featureName = FeatureName(_kind);
         SlotListHeader.Text = $"{featureName} Slots";
@@ -213,12 +213,11 @@ public sealed partial class DynamicEntriesControl : UserControl
         for (int i = 0; i < count; i++)
         {
             int idx = i;
-            var content = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Left };
+            var content = new StackPanel { Spacing = 2 };
             content.Children.Add(new TextBlock
             {
                 Text = SlotTitle(i),
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold
+                FontSize = 12
             });
             content.Children.Add(new TextBlock
             {
@@ -228,13 +227,12 @@ public sealed partial class DynamicEntriesControl : UserControl
                 Style = ThemeStyles.Get("SecondaryTextStyle")
             });
 
-            var btn = new ToggleButton
+            var btn = new RadioButton
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 8, 12, 8),
-                CornerRadius = new CornerRadius(6),
+                GroupName = "DynamicEntrySlots",
+                Style = ThemeStyles.Get("SidebarNavItemStyle"),
                 IsChecked = i == _selectedIndex,
+                IsEnabled = !_isBusy,
                 Content = content
             };
             btn.Click += (_, _) =>
@@ -249,7 +247,6 @@ public sealed partial class DynamicEntriesControl : UserControl
                 RebuildEditorFields();
                 UpdateSaveState();
             };
-            btn.IsEnabled = !_isBusy;
             SlotListPanel.Children.Add(btn);
         }
     }
