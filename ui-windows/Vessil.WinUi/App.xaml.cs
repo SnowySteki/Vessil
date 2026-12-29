@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 /// <summary>
 /// WinUI 3 application entry point. Measures startup time, logs crashes safely,

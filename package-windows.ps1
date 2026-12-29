@@ -18,8 +18,8 @@ try {
     cargo build --release -p vial-ffi
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    $proj = "ui-windows\VialNewUi.WinUi\VialNewUi.WinUi.csproj"
-    $publishOut = Join-Path $PSScriptRoot "ui-windows\VialNewUi.WinUi\bin\x64\Release\publish-win-x64"
+    $proj = "ui-windows\Vessil.WinUi\Vessil.WinUi.csproj"
+    $publishOut = Join-Path $PSScriptRoot "ui-windows\Vessil.WinUi\bin\x64\Release\publish-win-x64"
     if (Test-Path $publishOut) {
         Remove-Item -Path $publishOut -Recurse -Force
     }

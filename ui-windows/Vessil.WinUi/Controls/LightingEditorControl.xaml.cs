@@ -2,10 +2,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 using Windows.UI;
 
-namespace VialNewUi.WinUi.Controls;
+namespace Vessil.WinUi.Controls;
 
 /// <summary>
 /// Step 4C Lighting tab supporting QMK Backlight, QMK RGBLight, and VialRGB.

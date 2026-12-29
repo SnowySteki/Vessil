@@ -1,11 +1,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 public sealed partial class MainWindow
 {

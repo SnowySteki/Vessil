@@ -1,4 +1,4 @@
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 /// <summary>
 /// Coordinates modal ContentDialogs and OS file pickers across the whole window so

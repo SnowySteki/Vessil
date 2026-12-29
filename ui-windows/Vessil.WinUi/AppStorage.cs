@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 /// <summary>
 /// Options passed when launching the executable in automated release smoke-test mode.

@@ -2,10 +2,10 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 using WinRT.Interop;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 public sealed partial class MainWindow
 {

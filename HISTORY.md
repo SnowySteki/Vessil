@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-29 — Renamed the Windows UI project folder, `.csproj`, and C#/XAML namespaces to `Vessil.WinUi`.
 - 2026-12-28 — Vessil 0.1.6 adjusted the backdrop and theme selectors to prevent clipping.
 
 ## Technical decisions
@@ -36,7 +37,7 @@ All big technical choices are recorded here in plain words with the date and rea
 
 ### 2026-12-27 — WinUI 3 Packaging: Unpackaged Self-Contained Windows App SDK & .NET 8
 
-- **Decision:** Configure `ui-windows/VialNewUi.WinUi` as an unpackaged (`WindowsPackageType=None`), Windows App SDK self-contained (`WindowsAppSDKSelfContained=true`) `.NET 8` desktop app (`Microsoft.WindowsAppSDK 1.7.260224002`), with `PerMonitorV2` DPI awareness in `app.manifest`. For portable release packaging, `package-windows.ps1` runs `dotnet publish --self-contained true` so the .NET 8 runtime (`coreclr.dll`) is bundled alongside the Windows App Runtime.
+- **Decision:** Configure `ui-windows/Vessil.WinUi` as an unpackaged (`WindowsPackageType=None`), Windows App SDK self-contained (`WindowsAppSDKSelfContained=true`) `.NET 8` desktop app (`Microsoft.WindowsAppSDK 1.7.260224002`), with `PerMonitorV2` DPI awareness in `app.manifest`. For portable release packaging, `package-windows.ps1` runs `dotnet publish --self-contained true` so the .NET 8 runtime (`coreclr.dll`) is bundled alongside the Windows App Runtime.
 - **Other options considered:**
   - *MSIX-packaged WinUI 3:* Requires MSIX deployment and signing just to run locally during development.
   - *Framework-dependent .NET / Windows App Runtime:* Requires end users to install the separate .NET 8 Desktop Runtime and/or Windows App Runtime package first.
@@ -91,11 +92,11 @@ All big technical choices are recorded here in plain words with the date and rea
 
 - **Decision:** Use **Vessil** as the app name (subtitle: *for Vial & VIA keyboards*).
 - **Why:** Distinct from the upstream `vial-kb` project and official Vial branding, no keyboard app uses this exact spelling, and it nods to a glass vessel matching the app's translucent UI.
-- **Status:** Window title, title bar, `%LOCALAPPDATA%\Vessil`, `Vessil.exe`, virtual keyboard label, and portable release package are branded as **Vessil** (internal source folder names stay `ui-windows/VialNewUi.WinUi` for stability).
+- **Status:** Window title, title bar, `%LOCALAPPDATA%\Vessil`, `Vessil.exe`, virtual keyboard label, and portable release package are branded as **Vessil** (including `ui-windows/Vessil.WinUi`).
 
 ### 2026-12-27 — License, Placeholder Logo & Portable-Only Release
 
-- **Decision:** License the project under **GNU GPL v3.0 (`GPL-3.0-or-later`)** (`LICENSE` + Cargo workspace metadata), use the user's placeholder logo at `assets/Vessil.png` (and generated multi-size `ui-windows/VialNewUi.WinUi/Assets/Vessil.ico`), and ship `v0.1.0` on GitHub as a **Windows x64 portable ZIP only** (`Vessil-v0.1.0-win-x64-portable.zip` with `portable.txt` enabled).
+- **Decision:** License the project under **GNU GPL v3.0 (`GPL-3.0-or-later`)** (`LICENSE` + Cargo workspace metadata), use the user's placeholder logo at `assets/Vessil.png` (and generated multi-size `ui-windows/Vessil.WinUi/Assets/Vessil.ico`), and ship `v0.1.0` on GitHub as a **Windows x64 portable ZIP only** (`Vessil-v0.1.0-win-x64-portable.zip` with `portable.txt` enabled).
 - **Why:** `GPL-3.0-or-later` is cleanly compatible with upstream `vial-kb/vial-gui` (`GPL-2.0-or-later`). The placeholder logo avoids reusing Vial's official branding. Portable ZIP requires no installer and keeps settings/logs in `.\data\`. Windows code signing is deferred to a later release.
 
 ### Open Decisions

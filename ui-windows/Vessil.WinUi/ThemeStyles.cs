@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 /// <summary>
 /// Looks up shared XAML styles that use {ThemeResource} setters.

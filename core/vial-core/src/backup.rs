@@ -640,7 +640,7 @@ fn test_temp_path(name: &str) -> std::path::PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("vial_newui_{}_{nanos}_{name}", std::process::id()))
+    std::env::temp_dir().join(format!("vessil_{}_{nanos}_{name}", std::process::id()))
 }
 
 #[cfg(test)]

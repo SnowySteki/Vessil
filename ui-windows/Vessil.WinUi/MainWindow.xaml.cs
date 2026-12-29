@@ -4,10 +4,10 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using VialNewUi.WinUi.Controls;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Controls;
+using Vessil.WinUi.Native;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 
 /// <summary>

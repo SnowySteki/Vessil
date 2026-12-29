@@ -4,9 +4,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 
-namespace VialNewUi.WinUi.Controls;
+namespace Vessil.WinUi.Controls;
 
 /// <summary>
 /// Step 4D QMK Settings editor driven by the bundled schema returned by vial_core.dll.

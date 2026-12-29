@@ -2,9 +2,9 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 
-namespace VialNewUi.WinUi.Controls;
+namespace Vessil.WinUi.Controls;
 
 public enum DynamicEntryKind
 {

@@ -4,10 +4,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 using Windows.System;
 
-namespace VialNewUi.WinUi.Controls;
+namespace Vessil.WinUi.Controls;
 
 /// <summary>
 /// Full Step 4A macro editor with slot list, Text/Tap/Down/Up/Delay step builder,

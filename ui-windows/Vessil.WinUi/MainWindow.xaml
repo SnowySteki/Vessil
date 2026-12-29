@@ -1,8 +1,8 @@
 <Window
-    x:Class="VialNewUi.WinUi.MainWindow"
+    x:Class="Vessil.WinUi.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:VialNewUi.WinUi.Controls"
+    xmlns:controls="using:Vessil.WinUi.Controls"
     Title="Vessil">
 
     <Grid x:Name="RootGrid" Background="Transparent">

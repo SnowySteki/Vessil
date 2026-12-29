@@ -19,7 +19,7 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         Write-Host "==> Building Release WinUI 3 app..." -ForegroundColor Cyan
-        $proj = "ui-windows\VialNewUi.WinUi\VialNewUi.WinUi.csproj"
+        $proj = "ui-windows\Vessil.WinUi\Vessil.WinUi.csproj"
         dotnet build $proj -c Release -p:Platform=x64 -r win-x64 --no-restore
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
@@ -28,7 +28,7 @@ try {
         $ExePath
     }
     else {
-        Join-Path $PSScriptRoot "ui-windows\VialNewUi.WinUi\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Vessil.exe"
+        Join-Path $PSScriptRoot "ui-windows\Vessil.WinUi\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Vessil.exe"
     }
 
     if (-not (Test-Path $exe)) {

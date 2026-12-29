@@ -1,9 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 using Windows.ApplicationModel.DataTransfer;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 public sealed partial class MainWindow
 {

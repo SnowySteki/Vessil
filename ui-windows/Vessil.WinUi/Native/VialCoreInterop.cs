@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
 
-namespace VialNewUi.WinUi.Native;
+namespace Vessil.WinUi.Native;
 
 /// <summary>
 /// Thin C# wrapper around the shared Rust library (<c>vial_core.dll</c>).

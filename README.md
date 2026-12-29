@@ -119,7 +119,7 @@ See [HISTORY.md](HISTORY.md) for architecture notes and technical choices.
 - `core/vial-core/` — USB HID communication, Vial/VIA protocol packets, LZMA decompression, KLE layout parser, keycode catalog, atomic `.vil` backups, and built-in virtual keyboard.
 - `core/vial-ffi/` — Thin C-ABI wrapper (`vial_core.dll` + `include/vial_ffi.h`) returning UTF-8 JSON envelopes.
 - `core/vial-cli/` — Command-line tool to list devices and inspect keyboards read-only.
-- `ui-windows/VialNewUi.WinUi/` — Native Windows 11 WinUI 3 app (`Vessil.exe`).
+- `ui-windows/Vessil.WinUi/` — Native Windows 11 WinUI 3 app (`Vessil.exe`).
 - `assets/` — App logo assets (`Vessil.png`).
 - `scripts/init-msvc.ps1` — Shared MSVC / Windows SDK locator used by the PowerShell build and test scripts.
 - `smoke-test-release.ps1` / `package-windows.ps1` — Release verification and self-contained portable ZIP + SHA-256 packaging scripts.

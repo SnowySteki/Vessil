@@ -1,10 +1,10 @@
 <UserControl
-    x:Class="VialNewUi.WinUi.Controls.QmkSettingsControl"
+    x:Class="Vessil.WinUi.Controls.DynamicEntriesControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <Grid>
-        <!-- Unsupported state -->
+        <!-- Unsupported / empty state -->
         <Border
             x:Name="UnsupportedCard"
             Padding="32"
@@ -15,14 +15,15 @@
             BorderThickness="1">
             <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
                 <TextBlock
-                    Text="QMK Settings Not Available"
+                    x:Name="UnsupportedTitle"
+                    Text="Not Available"
                     FontSize="18"
                     FontWeight="SemiBold"
                     HorizontalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 <TextBlock
                     x:Name="UnsupportedText"
-                    Text="This keyboard does not expose any configurable QMK Settings."
+                    Text="This keyboard does not report any slots for this feature."
                     FontSize="12"
                     TextWrapping="Wrap"
                     TextAlignment="Center"
@@ -30,14 +31,14 @@
             </StackPanel>
         </Border>
 
-        <!-- Main settings view -->
+        <!-- Main two-column editor -->
         <Grid x:Name="EditorGrid" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="200" />
+                <ColumnDefinition Width="220" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left category list -->
+            <!-- Left slot list -->
             <Border
                 Grid.Column="0"
                 Padding="8"
@@ -51,47 +52,63 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock
+                        x:Name="SlotListHeader"
                         Grid.Row="0"
-                        Text="Categories"
+                        Text="Slots"
                         FontSize="12"
                         FontWeight="SemiBold"
                         Margin="8,4,8,0"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="CategoryListPanel" Spacing="4" />
+                        <StackPanel x:Name="SlotListPanel" Spacing="4" />
                     </ScrollViewer>
                 </Grid>
             </Border>
 
-            <!-- Right fields + footer -->
+            <!-- Right slot editor -->
             <Grid Grid.Column="1" RowSpacing="8">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <Border
                     Grid.Row="0"
+                    Padding="16,12"
+                    CornerRadius="8"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <StackPanel Spacing="2">
+                        <TextBlock
+                            x:Name="EditorTitle"
+                            Text="Entry 0"
+                            FontSize="16"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock
+                            x:Name="EditorSubtitle"
+                            Text=""
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Grid.Row="1"
                     Padding="20"
                     CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Spacing="12">
-                            <TextBlock
-                                x:Name="CategoryTitle"
-                                Text="Settings"
-                                FontSize="16"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                            <StackPanel x:Name="FieldsPanel" Spacing="12" />
-                        </StackPanel>
+                        <StackPanel x:Name="EditorFieldsPanel" Spacing="16" />
                     </ScrollViewer>
                 </Border>
 
                 <Border
-                    Grid.Row="1"
+                    Grid.Row="2"
                     Padding="12,10"
                     CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -99,31 +116,30 @@
                     BorderThickness="1">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-
-                        <Border x:Name="ResetTooltipWrapper" Grid.Column="0" Background="Transparent">
-                            <Button
-                                x:Name="ResetButton"
-                                Content="Reset to Defaults"
-                                Padding="12,6"
-                                Click="ResetButton_Click" />
-                        </Border>
-
+                        <TextBlock
+                            x:Name="FooterHintText"
+                            Grid.Column="0"
+                            Text=""
+                            FontSize="10"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button
                             x:Name="RevertButton"
-                            Grid.Column="2"
-                            Content="Revert"
+                            Grid.Column="1"
+                            Content="Revert Slot"
                             Padding="12,6"
                             Click="RevertButton_Click" />
-
-                        <Border x:Name="SaveTooltipWrapper" Grid.Column="3" Background="Transparent">
+                        <Border
+                            x:Name="SaveTooltipWrapper"
+                            Grid.Column="2"
+                            Background="Transparent">
                             <Button
                                 x:Name="SaveButton"
-                                Content="Save Settings"
+                                Content="Save Slot"
                                 Style="{ThemeResource AccentButtonStyle}"
                                 Padding="16,6"
                                 Click="SaveButton_Click" />

@@ -1,8 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using VialNewUi.WinUi.Native;
+using Vessil.WinUi.Native;
 
-namespace VialNewUi.WinUi.Controls;
+namespace Vessil.WinUi.Controls;
 
 /// <summary>
 /// Shared searchable keycode picker dialog with raw QMK ("Any") entry and optional Clear (KC_NO).

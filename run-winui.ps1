@@ -10,11 +10,11 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "==> Building WinUI 3 app..." -ForegroundColor Cyan
-    $proj = "ui-windows\VialNewUi.WinUi\VialNewUi.WinUi.csproj"
+    $proj = "ui-windows\Vessil.WinUi\Vessil.WinUi.csproj"
     dotnet build $proj -p:Platform=x64 -r win-x64 --no-restore
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    $exe = "ui-windows\VialNewUi.WinUi\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64\Vessil.exe"
+    $exe = "ui-windows\Vessil.WinUi\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64\Vessil.exe"
     if (-not (Test-Path $exe)) {
         Write-Host "Could not find built executable at $exe" -ForegroundColor Red
         exit 1

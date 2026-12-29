@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
-    <RootNamespace>VialNewUi.WinUi</RootNamespace>
+    <RootNamespace>Vessil.WinUi</RootNamespace>
     <AssemblyName>Vessil</AssemblyName>
     <ApplicationIcon>Assets\Vessil.ico</ApplicationIcon>
     <Version>0.1.6</Version>

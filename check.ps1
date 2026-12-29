@@ -33,7 +33,7 @@ try {
         exit $LASTEXITCODE
     }
 
-    $winUiProj = "ui-windows\VialNewUi.WinUi\VialNewUi.WinUi.csproj"
+    $winUiProj = "ui-windows\Vessil.WinUi\Vessil.WinUi.csproj"
     if (-not (Test-Path $winUiProj)) {
         Write-Host "WinUI 3 project not found at $winUiProj." -ForegroundColor Red
         exit 1

@@ -1,5 +1,5 @@
 <UserControl
-    x:Class="VialNewUi.WinUi.Controls.LightingEditorControl"
+    x:Class="Vessil.WinUi.Controls.LightingEditorControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 

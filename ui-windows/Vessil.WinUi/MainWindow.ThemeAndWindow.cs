@@ -11,7 +11,7 @@ using Windows.Graphics;
 using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
-namespace VialNewUi.WinUi;
+namespace Vessil.WinUi;
 
 public sealed partial class MainWindow
 {
