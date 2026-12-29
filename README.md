@@ -34,7 +34,7 @@ This is a personal vibe-coding project built with AI assistance (**Google Antigr
 - **VIA JSON Sideloading:** Load local VIA `.json` layout definitions for hardware or virtual testing.
 - **Read-Only Safety Toggle:** Automatically turns **ON** whenever a real USB keyboard is connected so nothing writes until you turn it off.
 - **Virtual Test Keyboard:** Safe offline built-in keyboard for trying every feature without hardware.
-- **Theme, Backdrop & Portable Mode:** System / Light / Dark sync, Mica / Mica Alt / Desktop Acrylic / Solid backdrops, mixed-DPI scaling, and `portable.txt` support.
+- **Theme, Backdrop & Portable Mode:** System / Light / Dark sync, Mica / Mica Alt / Acrylic / Solid backdrops, mixed-DPI scaling, and `portable.txt` support.
 
 > *Screenshots coming soon.*
 

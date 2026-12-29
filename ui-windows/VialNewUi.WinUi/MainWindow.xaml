@@ -247,7 +247,7 @@
                 <ComboBox
                     x:Name="BackdropComboBox"
                     Grid.Column="12"
-                    Width="128"
+                    Width="108"
                     Height="32"
                     VerticalAlignment="Center"
                     SelectedIndex="0"
@@ -256,7 +256,7 @@
                     DropDownClosed="ToolbarComboBox_DropDownClosed">
                     <ComboBoxItem Content="Mica" />
                     <ComboBoxItem Content="Mica Alt" />
-                    <ComboBoxItem Content="Desktop Acrylic" />
+                    <ComboBoxItem Content="Acrylic" />
                     <ComboBoxItem Content="Solid" />
                 </ComboBox>
             </Grid>
